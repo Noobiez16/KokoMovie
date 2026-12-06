@@ -4,7 +4,7 @@
 
 The React renderer is untrusted web content without Node.js integration. The preload exposes limited IPC. The main process owns credentials, SQLite, filesystem access, downloads, updates, and provider orchestration. TMDB, GitHub, providers, CDNs, and torrent peers are untrusted networks.
 
-The normal window uses context isolation, sandboxing, web security, no webviews, and no mixed content. Credential and arbitrary-URL IPC validates sender and payload. The API proxy permits GET only to measured TMDB and GitHub API hosts, with restricted headers, timeout, and response-size limits.
+The normal window uses context isolation, sandboxing, web security, no webviews, and no mixed content. Credential and arbitrary-URL IPC validates sender and payload. The API proxy (`api:request` / `validateApiProxyUrl`) permits HTTPS `GET` only to `api.github.com` on port 443, with restricted headers, 20s timeout, and a 5 MiB response limit, while TMDB catalog queries run through dedicated `tmdb:*` IPC handlers (`ipc/tmdb-repository.ts`).
 
 In v2.0.0, the production renderer's script policy is `script-src 'self'`; inline
 scripts and dynamic evaluation are blocked. Vite embeds the policy into the local HTML
@@ -16,7 +16,7 @@ change. See [Electron's security guidance](https://www.electronjs.org/docs/lates
 
 ## Credentials and local data
 
-The TMDB credential is stored for the single local identity in the OS keychain. New plaintext fallback storage is prohibited. A legacy plaintext credential is deleted only after successful keychain migration. Library state and downloads remain on-device; there is no telemetry or analytics. Logs must not contain credentials or token-bearing headers.
+The TMDB credential is stored for the single local identity in the OS keychain. New plaintext fallback storage is prohibited. A legacy plaintext credential is deleted only after successful keychain migration. Library state and downloads remain on-device; there is no telemetry or analytics. Logs must not contain credentials or token-bearing headers, and renderer `[Stream] Source:` logs strip query/credential parameters (`kmc`, `token`) via `redactStreamUrlForLog` in `ContentDetail.tsx`.
 
 ## Extraction
 

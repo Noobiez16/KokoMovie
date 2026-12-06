@@ -15,10 +15,12 @@ const RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 20_000
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 const MAX_TMDB_ATTEMPTS = 4
+const PURGE_INTERVAL_MS = 5 * 60 * 1000
 const requestScheduler = new CoalescingRequestScheduler(6)
+let lastCachePurgeAt = 0
 
 const allowedPath = /^\/(?:trending\/(?:all|movie|tv)\/week|movie\/(?:popular|top_rated|\d+(?:\/videos|\/recommendations|\/release_dates)?)|tv\/(?:popular|top_rated|\d+(?:\/videos|\/recommendations|\/content_ratings|\/season\/\d+)?)|discover\/(?:movie|tv)|search\/(?:multi|movie|tv)|configuration)$/
-const paramsSchema = z.record(z.string().max(500)).default({}).refine((params) =>
+const paramsSchema = z.record(z.string(), z.string().max(500)).default({}).refine((params) =>
   Object.keys(params).length <= 12 &&
   Object.keys(params).every((key) => ['page', 'sort_by', 'with_genres', 'primary_release_year', 'first_air_date_year', 'query', 'append_to_response', 'language'].includes(key)),
   'TMDB query parameter is not allowed',
@@ -58,8 +60,11 @@ function writeCache(key: string, path: string, params: Record<string, string>, p
 }
 
 function purgeExpiredCache(): void {
+  const now = Date.now()
+  if (now - lastCachePurgeAt < PURGE_INTERVAL_MS) return
   getDb().prepare('DELETE FROM tmdb_cache WHERE expires_at < ? OR schema_version != ?')
-    .run(new Date().toISOString(), CACHE_SCHEMA_VERSION)
+    .run(new Date(now).toISOString(), CACHE_SCHEMA_VERSION)
+  lastCachePurgeAt = now
 }
 
 async function fetchTmdb(path: string, params: Record<string, string>, credential: string): Promise<string> {
@@ -109,14 +114,17 @@ function downloadedTmdbItem(type: 'movie' | 'tv', tmdbId: number): CachedTmdbIte
 }
 
 function localFallback(path: string, params: Record<string, string>): string | null {
-  const rows = allCachedPayloads()
   const searchType = /^\/search\/(multi|movie|tv)$/.exec(path)?.[1]
+  const season = searchType ? null : /^\/tv\/([0-9]+)\/season\/([0-9]+)$/.exec(path)
+  const detail = searchType || season ? null : /^\/(movie|tv)\/([0-9]+)$/.exec(path)
+  if (!searchType && !season && !detail) return null
+
   if (searchType) {
+    const rows = allCachedPayloads()
     const matches = searchCachedTmdb(rows, params['query'] ?? '')
     const results = searchType === 'multi' ? matches : matches.filter((item) => item.media_type === searchType)
     return results.length > 0 ? JSON.stringify({ page: 1, results, total_results: results.length, total_pages: 1 }) : null
   }
-  const season = /^\/tv\/([0-9]+)\/season\/([0-9]+)$/.exec(path)
   if (season) {
     const downloaded = downloadedTmdbItem('tv', Number(season[1]))
     const seasons = downloaded?.['seasons']
@@ -124,9 +132,10 @@ function localFallback(path: string, params: Record<string, string>): string | n
       const match = seasons.find((value) => value && typeof value === 'object' && (value as Record<string, unknown>)['season_number'] === Number(season[2]))
       if (match) return JSON.stringify(match)
     }
+    return null
   }
-  const detail = /^\/(movie|tv)\/([0-9]+)$/.exec(path)
   if (!detail) return null
+  const rows = allCachedPayloads()
   const item = findCachedTmdbItem(rows, detail[1] as 'movie' | 'tv', Number(detail[2])) ?? downloadedTmdbItem(detail[1] as 'movie' | 'tv', Number(detail[2]))
   if (!item) return null
   return JSON.stringify(detail[1] === 'movie'
@@ -144,7 +153,6 @@ async function requestTmdbUncoalesced(path: string, params: Record<string, strin
   purgeExpiredCache()
   const key = tmdbRequestCacheKey(path, params, CACHE_SCHEMA_VERSION)
   const cached = readCache(key)
-  const fallback = localFallback(path, params)
   const fetchedAt = cached ? Date.parse(cached.fetched_at) : 0
   const forcedOffline = process.env['KOKOMOVIE_OFFLINE_TEST'] === '1'
   if (cached && !forcedOffline && Date.now() - fetchedAt <= FRESH_TTL_MS) {
@@ -161,7 +169,7 @@ async function requestTmdbUncoalesced(path: string, params: Record<string, strin
 
   const credential = await getTmdbCredential()
   if (!credential) {
-    const body = cached?.payload ?? fallback
+    const body = cached?.payload ?? localFallback(path, params)
     if (body) return { body, source: 'cache' as const, stale: true, fetchedAt: cached?.fetched_at ?? null }
     throw new Error('TMDB_KEY_MISSING')
   }
@@ -173,7 +181,7 @@ async function requestTmdbUncoalesced(path: string, params: Record<string, strin
     writeCache(key, path, params, body)
     return { body, source: 'network' as const, stale: false, fetchedAt: new Date().toISOString() }
   } catch (error) {
-    const body = cached?.payload ?? fallback
+    const body = cached?.payload ?? localFallback(path, params)
     if (body) return { body, source: 'cache' as const, stale: true, fetchedAt: cached?.fetched_at ?? null }
     throw error
   }

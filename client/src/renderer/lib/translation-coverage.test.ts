@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const primarySurfaces = [
-  '../App.tsx',
+  '../components/ui/AppLoadingScreen.tsx',
   '../components/layout/AppLayout.tsx',
   '../components/layout/HeaderSearch.tsx',
   '../components/catalog/ApiKeyRequired.tsx',

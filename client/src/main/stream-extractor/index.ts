@@ -78,6 +78,8 @@ const BLOCKED_HOSTS = [
   'googlesyndication.com', 'amazon-adsystem.com', 'facebook.com',
   'analytics.', 'stats.', 'tracking.', 'popads.net', 'popcash.net',
   'bulsis.net', 'crewtv.net',
+  'exoclick.com', 'juicyads.com', 'adsterra.com', 'propellerads.com',
+  'acscdn.com', 'histats.com', 'mc.yandex.ru', 'hotjar.com',
   'youtube.com', 'googlevideo.com', 'ytimg.com', 'youtube-nocookie.com',
 ]
 
@@ -86,6 +88,22 @@ const BLOCKED_HOSTS = [
 // for the entire app session, causing legitimate providers to always time out.
 const hostResolutionCache = new Map<string, { ok: boolean; expiresAt: number }>()
 const HOST_RESOLUTION_TTL_MS = 3 * 60 * 1000
+const MAX_HOST_RESOLUTION_CACHE = 512
+
+function cacheHostResolution(host: string, ok: boolean, expiresAt: number): void {
+  const now = Date.now()
+  if (!hostResolutionCache.has(host) && hostResolutionCache.size >= MAX_HOST_RESOLUTION_CACHE) {
+    for (const [key, entry] of hostResolutionCache) {
+      if (entry.expiresAt <= now) hostResolutionCache.delete(key)
+    }
+    while (hostResolutionCache.size >= MAX_HOST_RESOLUTION_CACHE) {
+      const oldest = hostResolutionCache.keys().next().value
+      if (oldest === undefined) break
+      hostResolutionCache.delete(oldest)
+    }
+  }
+  hostResolutionCache.set(host, { ok, expiresAt })
+}
 const MAX_EXTRACTION_WINDOWS = 8
 const activeExtractionWindows = new Set<BrowserWindow>()
 const extractionSlots = new ExtractionSlotLimiter(MAX_EXTRACTION_WINDOWS)
@@ -115,7 +133,7 @@ function isStreamContentType(contentType: string): boolean {
 }
 
 const BLOCKED_EXTENSIONS = [
-  '.css', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico',
+  '.css', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp', '.avif',
   '.woff', '.woff2', '.ttf', '.otf', '.eot'
 ]
 
@@ -131,9 +149,9 @@ function shouldBlock(url: string): boolean {
       if (!cached.ok) return true
     } else {
       // Assume resolvable until DNS lookup completes; update cache asynchronously.
-      hostResolutionCache.set(host, { ok: true, expiresAt: now + HOST_RESOLUTION_TTL_MS })
+      cacheHostResolution(host, true, now + HOST_RESOLUTION_TTL_MS)
       lookup(host, (err) => {
-        hostResolutionCache.set(host, { ok: !err, expiresAt: Date.now() + HOST_RESOLUTION_TTL_MS })
+        cacheHostResolution(host, !err, Date.now() + HOST_RESOLUTION_TTL_MS)
       })
     }
 
@@ -187,6 +205,7 @@ export async function extractStream(
     let cleanupSession: ReturnType<typeof session.fromPartition> | null = null
     let cleanupWindow: BrowserWindow | null = null
     let cleanupClickInterval: ReturnType<typeof setInterval> | null = null
+    let cleanupDomReadyTimer: ReturnType<typeof setTimeout> | null = null
     let cleanupTimer: ReturnType<typeof setTimeout> | null = null
     let cleanupAbort: (() => void) | null = null
 
@@ -224,6 +243,7 @@ export async function extractStream(
       },
     })
     cleanupWindow = win
+    win.webContents.setAudioMuted(true)
 
     activeExtractionWindows.add(win)
 
@@ -247,14 +267,26 @@ export async function extractStream(
 
     let done = false
 
-    const clickInterval = setInterval(() => {
-      if (done) return
+    const sendCenterClick = () => {
+      if (done || win.isDestroyed()) return
       try {
         logExtraction(`[Extractor] Simulating click at center (640, 360) for ${embedUrl}`)
         win.webContents.sendInputEvent({ type: 'mouseDown', x: 640, y: 360, button: 'left', clickCount: 1 })
         win.webContents.sendInputEvent({ type: 'mouseUp', x: 640, y: 360, button: 'left', clickCount: 1 })
       } catch {}
-    }, 2000)
+    }
+
+    win.webContents.on('dom-ready', () => {
+      if (done) return
+      if (cleanupDomReadyTimer) clearTimeout(cleanupDomReadyTimer)
+      cleanupDomReadyTimer = setTimeout(() => {
+        cleanupDomReadyTimer = null
+        sendCenterClick()
+      }, 250)
+    })
+    win.webContents.on('did-finish-load', sendCenterClick)
+
+    const clickInterval = setInterval(sendCenterClick, 1200)
     cleanupClickInterval = clickInterval
 
     const onAbort = () => {
@@ -270,6 +302,10 @@ export async function extractStream(
       if (done || setupFailed) return
       done = true
       clearInterval(clickInterval)
+      if (cleanupDomReadyTimer) {
+        clearTimeout(cleanupDomReadyTimer)
+        cleanupDomReadyTimer = null
+      }
       clearTimeout(timer)
       if (signal) {
         signal.removeEventListener('abort', onAbort)
@@ -368,6 +404,10 @@ export async function extractStream(
     } catch {
       setupFailed = true
       if (cleanupClickInterval) clearInterval(cleanupClickInterval)
+      if (cleanupDomReadyTimer) {
+        clearTimeout(cleanupDomReadyTimer)
+        cleanupDomReadyTimer = null
+      }
       if (cleanupTimer) clearTimeout(cleanupTimer)
       if (signal && cleanupAbort) signal.removeEventListener('abort', cleanupAbort)
       if (cleanupSession) {
@@ -408,11 +448,20 @@ export async function extractStreamWithRetry(
     if (attempt < maxAttempts - 1) {
       // Brief pause before retry
       await new Promise((r) => {
-        const t = setTimeout(() => r(null), 1000)
-        signal?.addEventListener('abort', () => {
-          clearTimeout(t)
+        if (signal?.aborted) {
           r(null)
-        })
+          return
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const onAbort = () => {
+          if (timer) clearTimeout(timer)
+          r(null)
+        }
+        timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort)
+          r(null)
+        }, 1000)
+        signal?.addEventListener('abort', onAbort, { once: true })
       })
     }
   }

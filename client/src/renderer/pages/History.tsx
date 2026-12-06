@@ -3,10 +3,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { userApi, type HistoryItem } from '../api/user'
+import { historyOptions } from '../api/navigationQueries'
 import { playbackApi } from '../api/playback'
 import { AppLayout } from '../components/layout/AppLayout'
 import { PageHeader } from '../components/ui/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
+import { ListRowSkeleton } from '../components/ui/Skeleton'
+import { FloatingNotchTabBar } from '../components/ui/FloatingNotchTabBar'
 
 function formatDuration(secs: number): string {
   const h = Math.floor(secs / 3600)
@@ -45,13 +48,8 @@ export function HistoryPage() {
   })
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, refetch } = useInfiniteQuery({
-    queryKey: ['history', profileId],
-    queryFn: ({ pageParam }) =>
-      userApi.getHistory(profileId, 50, pageParam as string | undefined),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) =>
-      lastPage.meta?.nextCursor ?? undefined,
-    staleTime: 60 * 1000,
+    ...historyOptions(profileId),
+    enabled: activeTab === 'history',
   })
 
   const { data: watchlistData, isLoading: isWatchlistLoading, isError: isWatchlistError, refetch: refetchWatchlist } = useQuery({
@@ -97,33 +95,42 @@ export function HistoryPage() {
   return (
     <AppLayout>
       <div className="km-page">
-        <PageHeader title={t('ui.myLibrary')} description={t('ui.myLibraryDescription')} />
+        <PageHeader title={t('ui.myLibrary')} />
 
-        {/* Glassmorphic Tabs — Viewing History (unified) vs the saved Watchlist */}
-        <div className="flex gap-2 mb-6">
-          {([['history', t('history.title')], ['list', t('history.myList')]] as const).map(([tab, label]) => (
-            <button
-              type="button"
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              aria-pressed={activeTab === tab}
-              className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all duration-300 ${
-                activeTab === tab
-                  ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-lg shadow-violet-600/25'
-                  : 'bg-white/5 text-purple-300/60 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {/* Floating Notch Tabs — Viewing History (unified) vs the saved Watchlist */}
+        <FloatingNotchTabBar
+          items={[
+            {
+              id: 'history',
+              label: t('history.title'),
+              icon: (
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15 14" />
+                </svg>
+              ),
+            },
+            {
+              id: 'list',
+              label: t('history.myList'),
+              icon: (
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                </svg>
+              ),
+            },
+          ]}
+          activeId={activeTab}
+          onSelect={(tab) => setActiveTab(tab === 'list' ? 'list' : 'history')}
+          semantics="buttons"
+          ariaLabel={t('ui.myLibrary')}
+          className="mb-6"
+        />
 
         {activeTab === 'history' ? (
           <>
             {isLoading && (
-              <div role="status" aria-label={t('ui.loadingLibrary')} className="flex justify-center py-16">
-                <div className="w-8 h-8 border-2 border-white/20 border-t-km-accent rounded-full animate-spin" />
-              </div>
+              <ListRowSkeleton count={5} ariaLabel={t('ui.loadingLibrary')} />
             )}
 
             {isError && (
@@ -135,7 +142,7 @@ export function HistoryPage() {
             )}
 
             {historyItems.length > 0 && (
-              <div className="space-y-2 max-w-4xl">
+              <div className="space-y-2.5 max-w-4xl">
                 {historyItems.map((item) => {
                   const pct = item.durationSeconds > 0
                     ? Math.round((item.positionSeconds / item.durationSeconds) * 100)
@@ -145,7 +152,7 @@ export function HistoryPage() {
                   return (
                     <article
                       key={item.watchedAt + item.contentId}
-                      className="flex items-center gap-4 bg-white/[0.03] backdrop-blur-md rounded-xl p-3 hover:bg-white/[0.08] transition-all hover:scale-[1.01] hover:shadow-lg hover:shadow-violet-950/20 duration-300 shadow-sm"
+                      className="flex items-center gap-4 bg-transparent border-0 shadow-none rounded-xl p-3 hover:bg-white/[0.045] transition-colors duration-200 motion-reduce:transition-none group"
                     >
                       <button
                         type="button"
@@ -154,15 +161,15 @@ export function HistoryPage() {
                         className="flex items-center gap-4 flex-1 min-w-0 text-left rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
                       >
                       {item.thumbnailUrl ? (
-                        <img src={item.thumbnailUrl} alt={item.contentTitle} className="w-24 h-14 object-cover rounded flex-shrink-0" />
+                        <img src={item.thumbnailUrl} alt={item.contentTitle} className="w-24 h-14 object-cover rounded-lg flex-shrink-0" />
                       ) : (
-                        <div className="w-24 h-14 bg-white/5 rounded flex-shrink-0 flex items-center justify-center">
+                        <div className="w-24 h-14 bg-white/5 rounded-lg flex-shrink-0 flex items-center justify-center">
                           <span className="text-white/20 text-xl">▶</span>
                         </div>
                       )}
 
                       <div className="flex-1 min-w-0">
-                        <p className="text-white font-medium text-sm truncate">{item.contentTitle}</p>
+                        <p className="text-white font-medium text-sm truncate group-hover:text-violet-200 transition-colors duration-200 motion-reduce:transition-none">{item.contentTitle}</p>
                         {item.episodeNumber !== undefined && item.seasonNumber !== undefined && (
                           <p className="text-purple-300/80 text-xs mt-0.5">
                             S{item.seasonNumber}:E{item.episodeNumber} {item.episodeTitle ? `— ${item.episodeTitle}` : ''}
@@ -171,10 +178,10 @@ export function HistoryPage() {
                         <p className="text-white/40 text-xs mt-0.5">{new Date(item.watchedAt).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
                         {item.durationSeconds > 0 && (
                           <div className="mt-1.5 flex items-center gap-2">
-                            <div className="flex-1 max-w-32 h-0.5 bg-white/10 rounded overflow-hidden">
-                              <div className="h-full bg-km-accent" style={{ width: `${pct}%` }} />
+                            <div className="flex-1 max-w-32 h-1 bg-white/10 rounded-full overflow-hidden">
+                              <div className="h-full bg-gradient-to-r from-violet-500 via-fuchsia-400 to-teal-300 rounded-full" style={{ width: `${pct}%` }} />
                             </div>
-                            <span className="text-white/30 text-xs">{pct}%</span>
+                            <span className="text-purple-200/45 text-xs tabular-nums">{pct}%</span>
                           </div>
                         )}
                       </div>
@@ -183,14 +190,14 @@ export function HistoryPage() {
                       <div className="flex-shrink-0 flex flex-col items-end gap-2 text-right">
                         {/* Dynamic status badge — completed vs in-progress (with %). */}
                         {isCompleted ? (
-                          <span className="inline-flex items-center gap-1 text-green-300 text-xs font-semibold px-2 py-0.5 rounded-lg bg-green-500/15 border border-green-500/20">
+                          <span className="km-badge-cyan border-0 inline-flex items-center gap-1 text-teal-300 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-teal-500/15">
                             <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={3} viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                             </svg>
                             {t('history.completed')}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center text-violet-300 text-xs font-semibold px-2 py-0.5 rounded-lg bg-violet-500/15 border border-violet-500/20">
+                          <span className="km-badge-violet border-0 inline-flex items-center text-violet-300 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-violet-500/15">
                             {t('history.inProgress', { percent: pct })}
                           </span>
                         )}
@@ -200,7 +207,7 @@ export function HistoryPage() {
                               e.stopPropagation()
                               handleItemClick(item, true)
                             }}
-                            className="flex items-center gap-1 bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-bold px-3 py-1 rounded-xl transition-all duration-300 text-[10px] shadow-md shadow-violet-600/15 hover:scale-105 active:scale-95"
+                            className="km-btn-primary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold"
                           >
                             <svg className="w-2.5 h-2.5 fill-current ml-0.5" viewBox="0 0 24 24">
                               <path d="M8 5v14l11-7z" />
@@ -209,7 +216,7 @@ export function HistoryPage() {
                           </button>
                         )}
                         {item.durationSeconds > 0 && (
-                          <span className="text-white/30 text-xs">{formatDuration(item.durationSeconds)}</span>
+                          <span className="text-white/35 text-xs tabular-nums">{formatDuration(item.durationSeconds)}</span>
                         )}
                         <button
                           onClick={(e) => {
@@ -217,7 +224,7 @@ export function HistoryPage() {
                             removeMutation.mutate(item)
                           }}
                           disabled={removeMutation.isPending}
-                          className="flex items-center gap-1 text-purple-300/50 hover:text-red-400 disabled:opacity-50 text-[11px] font-semibold transition-colors duration-200 mt-1 cursor-pointer"
+                          className="km-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold hover:text-rose-300 disabled:opacity-50"
                         >
                           <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
                             <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
@@ -236,7 +243,7 @@ export function HistoryPage() {
                 <button
                   onClick={() => fetchNextPage()}
                   disabled={isFetchingNextPage}
-                  className="bg-white/5 text-white/70 hover:text-white px-6 py-2.5 rounded-xl text-sm transition-all hover:bg-white/10 disabled:opacity-50"
+                  className="km-button-secondary rounded-xl border-0 px-6 py-2.5 text-sm font-semibold disabled:opacity-50"
                 >
                   {isFetchingNextPage ? t('common.loading') : t('history.loadMore')}
                 </button>
@@ -246,9 +253,7 @@ export function HistoryPage() {
         ) : (
           <>
             {isWatchlistLoading && (
-              <div role="status" aria-label={t('ui.loadingLibrary')} className="flex justify-center py-16">
-                <div className="w-8 h-8 border-2 border-white/20 border-t-km-accent rounded-full animate-spin" />
-              </div>
+              <ListRowSkeleton count={5} ariaLabel={t('ui.loadingLibrary')} />
             )}
 
             {isWatchlistError && (
@@ -260,30 +265,30 @@ export function HistoryPage() {
             )}
 
             {!isWatchlistLoading && !isWatchlistError && watchlistItems.length > 0 && (
-              <div className="space-y-2 max-w-4xl">
+              <div className="space-y-2.5 max-w-4xl">
                 {watchlistItems.map((item) => (
                   <button
                     type="button"
                     key={item.contentId}
                     aria-label={item.title || t('history.unknownTitle')}
-                    className="w-full flex items-center gap-4 bg-white/[0.03] backdrop-blur-md rounded-xl p-3 cursor-pointer hover:bg-white/[0.08] transition-all hover:scale-[1.01] hover:shadow-lg hover:shadow-violet-950/20 duration-300 shadow-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+                    className="w-full flex items-center gap-4 bg-transparent border-0 shadow-none rounded-xl p-3 cursor-pointer hover:bg-white/[0.045] transition-colors duration-200 motion-reduce:transition-none text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
                     onClick={() => navigate(`/content/${item.contentId}`)}
                   >
                     {item.s3Thumbnail ? (
-                      <img src={item.s3Thumbnail} alt={item.title} className="w-24 h-14 object-cover rounded flex-shrink-0" />
+                      <img src={item.s3Thumbnail} alt={item.title} className="w-24 h-14 object-cover rounded-lg flex-shrink-0" />
                     ) : (
-                      <div className="w-24 h-14 bg-white/5 rounded flex-shrink-0 flex items-center justify-center">
+                      <div className="w-24 h-14 bg-white/5 rounded-lg flex-shrink-0 flex items-center justify-center">
                         <span className="text-white/20 text-xl">▶</span>
                       </div>
                     )}
 
                     <div className="flex-1 min-w-0">
-                      <p className="text-white font-medium text-sm truncate">{item.title || t('history.unknownTitle')}</p>
+                      <p className="text-white font-medium text-sm truncate group-hover:text-violet-200 transition-colors duration-200 motion-reduce:transition-none">{item.title || t('history.unknownTitle')}</p>
                       <p className="text-white/40 text-xs mt-0.5">{t('history.addedOn', { date: new Date(item.addedAt).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric', year: 'numeric' }) })}</p>
                     </div>
 
                     <div className="flex-shrink-0 flex items-center gap-2 pr-2">
-                      <span className="text-purple-300/40 text-xs uppercase tracking-wider font-semibold">{item.contentType}</span>
+                      <span className="km-badge-violet border-0 text-violet-300/85 bg-violet-500/15 px-2.5 py-0.5 rounded-full text-[11px] uppercase tracking-wider font-semibold">{item.contentType}</span>
                     </div>
                   </button>
                 ))}

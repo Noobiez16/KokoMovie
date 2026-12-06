@@ -7,6 +7,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { FFMPEG_BIN } from '../ffmpeg.js'
 import type { StreamRequest, ProviderResult } from '../providers/interface.js'
+import { classifySourceQuality } from '../providers/source-quality.js'
 import {
   audioLanguageSchema,
   magnetUriSchema,
@@ -75,7 +76,7 @@ const FLAG_LANG: Record<string, string> = {
 const KEYWORD_LANG: Array<[RegExp, string]> = [
   [/\b(latino|latin|latam|lat|castellano|cast|espa[nñ]ol|spanish|esp)\b/i, 'es'],
   [/\b(english|eng)\b/i, 'en'],
-  [/\b(truefrench|french|vostfr|vff|vf2?|vfi|vfq)\b/i, 'fr'],
+  [/\b(truefrench|french|vff|vf2?|vfi|vfq)\b/i, 'fr'],
   [/\b(italian|ita)\b/i, 'it'],
   [/\b(german|deutsch|ger)\b/i, 'de'],
   [/\b(portugu[eê]s|portuguese|dublado)\b/i, 'pt'],
@@ -84,11 +85,19 @@ const KEYWORD_LANG: Array<[RegExp, string]> = [
   [/\b(japanese|jap|jpn)\b/i, 'ja'],
   [/\b(korean|kor)\b/i, 'ko'],
 ]
+const SUBTITLE_ONLY_PATTERN = /\b(?:multi[\s._-]*subs?|subtitulado(?:[\s._-]+(?:en[\s._-]+)?(?:esp|espa[nñ]ol|lat|latino|ing|eng|fr|french|ita|pt))?|subtitled(?:[\s._-]+(?:in[\s._-]+)?(?:spanish|english|french|italian|portuguese))?|vose|vostfr|sub[\s._-]*(?:esp|espa[nñ]ol|lat|latino|ing|eng|fr|french|ita|pt)|(?:esp|lat|eng|fr)[\s._-]*subs?)\b/gi
+const EXPLICIT_DUB_AUDIO_PATTERN = /\b(multi(?:[\s._-]*audio)?|dual(?:[\s._-]*audio)?|dub(?:bed|lado)?|latino|latam|castellano|espa[nñ]ol|truefrench|vff|vfq|vfi|vf2)\b/i
 
 function parseLangs(title: string): string[] {
   const out = new Set<string>()
-  for (const [flag, code] of Object.entries(FLAG_LANG)) if (title.includes(flag)) out.add(code)
-  for (const [re, code] of KEYWORD_LANG) if (re.test(title)) out.add(code)
+  const audioText = title.replace(SUBTITLE_ONLY_PATTERN, ' ')
+  const matchedFlags = Object.keys(FLAG_LANG).filter((flag) => title.includes(flag))
+  const ignoreNonEnglishFlags = matchedFlags.length >= 3 && !EXPLICIT_DUB_AUDIO_PATTERN.test(audioText)
+  for (const flag of matchedFlags) {
+    const code = FLAG_LANG[flag]!
+    if (!ignoreNonEnglishFlags || code === 'en') out.add(code)
+  }
+  for (const [re, code] of KEYWORD_LANG) if (re.test(audioText)) out.add(code)
   return [...out]
 }
 function parseQuality(text: string): string {
@@ -131,7 +140,16 @@ const TAG_TO_LANG: Record<string, string> = (() => {
   return out
 })()
 function normalizeStreamTag(tag: string): string {
-  return TAG_TO_LANG[(tag || '').toLowerCase().trim()] ?? ''
+  const raw = (tag || '').toLowerCase().trim()
+  if (!raw) return ''
+  const direct = TAG_TO_LANG[raw] ?? TAG_TO_LANG[raw.split(/[-_]/)[0] ?? '']
+  if (direct) return direct
+  if (raw === 'und' || raw === 'unk') return ''
+  const cleaned = raw.replace(SUBTITLE_ONLY_PATTERN, ' ')
+  for (const [re, code] of KEYWORD_LANG) {
+    if (re.test(cleaned)) return code
+  }
+  return ''
 }
 
 // ffmpeg -map args that put the user's requested dub FIRST in the output (the track Chromium
@@ -160,17 +178,17 @@ function audioMapArgs(audioLang: string, audioStreamIndex: number | null = null)
 // the file really has and report the truth back to the renderer.
 //
 // The container header carries the track table, and `waitForTorrentStart` has already pulled the
-// first 12 MiB, so this reads from cache/disk and costs nothing on the wire. `ffmpeg -i <input>`
+// first 2 MiB, so this reads from cache/disk and costs nothing on the wire. `ffmpeg -i <input>`
 // with NO output prints the stream table and exits immediately (non-zero, "At least one output file
 // must be specified") without decoding anything — that error IS the expected outcome.
 //
 // Best-effort by design: any failure returns [] and the caller keeps the previous behaviour. This
 // path must never be able to break a playback that would otherwise have worked.
-function probeAudioTracks(file: any, timeoutMs = 15_000) {
+function probeAudioTracks(file: any, timeoutMs = 6_000) {
   if (!FFMPEG_BIN) return Promise.resolve([])
   return probeTorrentAudio(
     file,
-    () => spawn(FFMPEG_BIN!, ['-hide_banner', '-i', 'pipe:0'], { stdio: ['pipe', 'ignore', 'pipe'] }),
+    () => spawn(FFMPEG_BIN!, ['-hide_banner', '-probesize', '1M', '-analyzeduration', '1500000', '-i', 'pipe:0'], { stdio: ['pipe', 'ignore', 'pipe'] }),
     (cancel) => caches!.retain(file._torrent, cancel),
     normalizeStreamTag,
     timeoutMs,
@@ -178,7 +196,24 @@ function probeAudioTracks(file: any, timeoutMs = 15_000) {
 }
 
 interface Candidate { infoHash: string; fileIdx: number; title: string; quality: string; seeders: number; langs: string[]; trackers: string[] }
+const DUB_PROVIDERS_CONFIG = '/providers=yts,eztv,rarbg,1337x,thepiratebay,kickasstorrents,torrentgalaxy,magnetdl,rutor,rutracker,comando,bludv,torrent9,mejor,wolfmax4k,cinecalidad,ilcorsaronero,besttorrents'
+const MAX_TORRENTIO_CACHE_ENTRIES = 200
 const torrentioCache = new Map<string, { expires: number; candidates: Candidate[] }>()
+
+function setTorrentioCache(path: string, candidates: Candidate[]): void {
+  const now = Date.now()
+  if (!torrentioCache.has(path) && torrentioCache.size >= MAX_TORRENTIO_CACHE_ENTRIES) {
+    for (const [key, entry] of torrentioCache) {
+      if (entry.expires <= now) torrentioCache.delete(key)
+    }
+    while (torrentioCache.size >= MAX_TORRENTIO_CACHE_ENTRIES) {
+      const oldest = torrentioCache.keys().next().value
+      if (oldest === undefined) break
+      torrentioCache.delete(oldest)
+    }
+  }
+  torrentioCache.set(path, { expires: now + 10 * 60 * 1000, candidates })
+}
 async function queryTorrentio(req: StreamRequest): Promise<Candidate[]> {
   const imdb = req.imdbId
   if (!imdb || !/^tt[0-9]+/.test(imdb)) { log('Torrentio requires an IMDB id; skipping'); return [] }
@@ -188,7 +223,17 @@ async function queryTorrentio(req: StreamRequest): Promise<Candidate[]> {
   const cached = torrentioCache.get(path)
   if (cached && cached.expires > Date.now()) return cached.candidates
   try {
-    const res = await fetch(TORRENTIO + path, { signal: AbortSignal.timeout(12_000) })
+    let res: Response | null = null
+    try {
+      const configured = await fetch(TORRENTIO + DUB_PROVIDERS_CONFIG + path, { signal: AbortSignal.timeout(12_000) })
+      if (configured.ok) res = configured
+      else log('Torrentio configured HTTP ' + configured.status + '; falling back to default endpoint')
+    } catch (err) {
+      log('Torrentio configured query failed; falling back to default endpoint: ' + (err as Error).message)
+    }
+    if (!res) {
+      res = await fetch(TORRENTIO + path, { signal: AbortSignal.timeout(12_000) })
+    }
     if (!res.ok) {
       log('Torrentio HTTP ' + res.status)
       return cached?.candidates ?? []
@@ -205,7 +250,7 @@ async function queryTorrentio(req: StreamRequest): Promise<Candidate[]> {
         title, quality: parseQuality(title), seeders: parseSeeders(title), langs: parseLangs(title), trackers,
       }
     })
-    torrentioCache.set(path, { expires: Date.now() + 10 * 60 * 1000, candidates })
+    setTorrentioCache(path, candidates)
     return candidates
   } catch (e) {
     log('Torrentio query failed: ' + (e as Error).message)
@@ -222,25 +267,64 @@ function buildMagnet(infoHash: string, releaseTrackers: string[], fileIdx: numbe
   return 'magnet:?xt=urn:btih:' + infoHash + tr + String.fromCharCode(38) + 'x.km-file=' + fileIdx
 }
 
+function hasExplicitDubForLang(title: string, lang: string): boolean {
+  const cleaned = title.replace(SUBTITLE_ONLY_PATTERN, ' ')
+  return KEYWORD_LANG.some(([re, code]) => code === lang && re.test(cleaned))
+}
+
+function parseSizeGb(title: string): number {
+  const match = title.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB)/i)
+  if (!match) return 0
+  const value = parseFloat(match[1]!)
+  if (!Number.isFinite(value)) return 0
+  return match[2]!.toUpperCase() === 'MB' ? value / 1024 : value
+}
+
 // Discovery only: expose filtered releases; the magnet resolves on explicit selection.
 async function getTorrentStreams(req: StreamRequest): Promise<ProviderResult[]> {
   const all = await queryTorrentio(req)
   if (all.length === 0) return []
-  const candidates = all
+  const qualified = all
     .map((s) => ({ ...s, langs: priorityLangs(s.langs) }))
-    .filter((s) => !isUnsupportedTorrentVideo(s.title) && s.quality === '1080p' && s.langs.length > 0 && s.seeders >= 5)
-    .sort((a, b) => {
-      if (a.langs.length !== b.langs.length) return b.langs.length - a.langs.length
-      const aRank = Math.min(...a.langs.map((lang) => PRIORITY_TORRENT_LANGS.indexOf(lang as typeof PRIORITY_TORRENT_LANGS[number])))
-      const bRank = Math.min(...b.langs.map((lang) => PRIORITY_TORRENT_LANGS.indexOf(lang as typeof PRIORITY_TORRENT_LANGS[number])))
-      if (aRank !== bRank) return aRank - bRank
-      return b.seeders - a.seeders
-    })
+    .filter((s) =>
+      !isUnsupportedTorrentVideo(s.title)
+      && !/\b(?:bd)?remux\b/i.test(s.title)
+      && (parseSizeGb(s.title) === 0 || parseSizeGb(s.title) <= 18)
+      && (s.quality === '2160p' || s.quality === '1080p')
+      && s.langs.length > 0
+      && s.seeders >= 5)
+
+  const requestedLang = normalizeStreamTag(req.audioLang ?? '')
+  const orderedLangs = requestedLang && (PRIORITY_TORRENT_LANGS as readonly string[]).includes(requestedLang)
+    ? [requestedLang, ...PRIORITY_TORRENT_LANGS.filter((lang) => lang !== requestedLang)]
+    : [...PRIORITY_TORRENT_LANGS]
 
   const seen = new Map<string, number>()
   const out: ProviderResult[] = []
-  candidateLoop: for (const candidate of candidates) {
-    for (const lang of candidate.langs) {
+  candidateLoop: for (const lang of orderedLangs) {
+    const langCandidates = qualified
+      .filter((candidate) => candidate.langs.includes(lang))
+      .sort((a, b) => {
+        const aExplicit = a.langs.length === 1 || hasExplicitDubForLang(a.title, lang)
+        const bExplicit = b.langs.length === 1 || hasExplicitDubForLang(b.title, lang)
+        if (aExplicit !== bExplicit) return Number(bExplicit) - Number(aExplicit)
+
+        const aFew = a.langs.length <= 2 ? 1 : 0
+        const bFew = b.langs.length <= 2 ? 1 : 0
+        if (aFew !== bFew) return bFew - aFew
+
+        const aMkv = /\.mp4\b/i.test(a.title) ? 0 : 1
+        const bMkv = /\.mp4\b/i.test(b.title) ? 0 : 1
+        if (aMkv !== bMkv) return bMkv - aMkv
+
+        const aTier = a.quality === '2160p' ? (a.seeders >= 35 && aExplicit ? 2 : 0) : 1
+        const bTier = b.quality === '2160p' ? (b.seeders >= 35 && bExplicit ? 2 : 0) : 1
+        if (aTier !== bTier) return bTier - aTier
+
+        return b.seeders - a.seeders
+      })
+
+    for (const candidate of langCandidates) {
       const key = lang + '|' + candidate.quality
       const seenCount = seen.get(key) ?? 0
       // Keep several independent releases for each dub. Resolution verifies live peers and real
@@ -253,7 +337,17 @@ async function getTorrentStreams(req: StreamRequest): Promise<ProviderResult[]> 
       out.push({
         providerId: 'p2p-' + candidate.infoHash.slice(0, 10) + '-' + lang,
         providerName: 'Torrent - ' + language + '-' + quality,
-        streams: [{ url: buildMagnet(candidate.infoHash, candidate.trackers, candidate.fileIdx), quality: candidate.quality, audioLangs: [lang] }],
+        streams: [{
+          url: buildMagnet(candidate.infoHash, candidate.trackers, candidate.fileIdx),
+          quality: candidate.quality,
+          qualityInfo: classifySourceQuality({
+            url: '',
+            resolution: candidate.quality === '2160p' ? 2160 : 1080,
+            declaredQuality: candidate.title,
+            mediaValidated: true,
+          }),
+          audioLangs: [lang],
+        }],
       })
       if (out.length >= 24) break candidateLoop
     }
@@ -300,7 +394,12 @@ const VIDEO_EXT = /\.(mp4|mkv|avi|m4v|webm|mov)$/i
 // token -> the WebTorrent file being served (plus the audio language the user picked, so the
 // remux selects the right dub — and keeps selecting it across seek reloads, which re-hit this
 // server by token), for the range server below.
-const served = new Map<string, { torrent: any; file: any; audioLang: string; audioStreamIndex: number | null }>()
+const served = new Map<string, { torrent: any; file: any; audioLang: string; audioStreamIndex: number | null; unregister?: () => void }>()
+
+function clearServedEntries(): void {
+  for (const entry of served.values()) entry.unregister?.()
+  served.clear()
+}
 let server: http.Server | null = null
 let serverPort = 0
 
@@ -504,7 +603,7 @@ async function serveTranscoded(file: any, req: http.IncomingMessage, res: http.S
   if (startSec > 0 && inputPath) {
     args.push('-i', inputPath)
   } else {
-    args.push('-i', 'pipe:0')
+    args.push('-probesize', '512k', '-analyzeduration', '1000000', '-fflags', '+genpts', '-i', 'pipe:0')
     input = file.createReadStream()
   }
   // Select the requested dub (and put it first) when a language was picked; otherwise let ffmpeg
@@ -666,26 +765,35 @@ function pickFile(files: any[], fileIdx: number): any | null {
   return videos[0]
 }
 
-async function waitForTorrentStart(file: any, torrent: any): Promise<void> {
+const activeTorrentResolves = new Map<number, AbortController>()
+
+async function waitForTorrentStart(file: any, torrent: any, signal?: AbortSignal): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const target = Math.min(file.length ?? 12 * 1024 * 1024, 12 * 1024 * 1024)
+    if (signal?.aborted) {
+      reject(new Error('Torrent resolution cancelled'))
+      return
+    }
+    const target = Math.min(file.length ?? 2 * 1024 * 1024, 2 * 1024 * 1024)
     let received = 0
     let settled = false
     const stream = file.createReadStream({ start: 0, end: Math.min((file.length ?? target) - 1, target - 1) })
+    const onAbort = () => finish(new Error('Torrent resolution cancelled'))
     const finish = (err?: Error) => {
       if (settled) return
       settled = true
+      signal?.removeEventListener('abort', onAbort)
       clearTimeout(timeout)
       clearTimeout(peerCheck)
       try { stream.destroy() } catch {}
       err ? reject(err) : resolve()
     }
+    signal?.addEventListener('abort', onAbort, { once: true })
     stream.on('data', (chunk: Buffer) => { received += chunk.length; if (received >= target) finish() })
     stream.once('end', () => received > 0 ? finish() : finish(new Error('Torrent returned no playable data')))
     stream.once('error', (err: Error) => finish(err))
     stream.once('close', () => finish(new Error('Torrent stream closed')))
-    const peerCheck = setTimeout(() => { if ((torrent.numPeers ?? 0) === 0) finish(new Error('No active peers for this 1080p release')) }, 10_000)
-    const timeout = setTimeout(() => finish(new Error('Torrent peers did not provide playable data in time')), 35_000)
+    const peerCheck = setTimeout(() => { if ((torrent.numPeers ?? 0) === 0) finish(new Error('No active peers for this 1080p release')) }, 6_000)
+    const timeout = setTimeout(() => finish(new Error('Torrent peers did not provide playable data in time')), 12_000)
   })
 }
 
@@ -693,10 +801,12 @@ async function waitForTorrentStart(file: any, torrent: any): Promise<void> {
 // already-added one), waits for metadata, selects the largest video file for sequential
 // streaming, and returns its served URL (the server remuxes non-MP4 containers on the fly).
 // Throws a user-readable message when the release has no video file or no peers are found.
-async function resolveTorrent(magnet: string, audioLang = ''): Promise<{
+async function resolveTorrent(magnet: string, audioLang = '', signal?: AbortSignal): Promise<{
   url: string; transcoded: boolean; audioLang: string; requestedLang: string; audioLangs: string[]
 }> {
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
   const client = await getClient()
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
   const hashMatch = /btih:([a-z0-9]+)/i.exec(magnet)
   const infoHash = hashMatch ? hashMatch[1]!.toLowerCase() : ''
   const requestedFileIdx = Math.max(0, Math.min(10_000, Number.parseInt(new URL(magnet).searchParams.get('x.km-file') ?? '0', 10) || 0))
@@ -741,21 +851,38 @@ async function resolveTorrent(magnet: string, audioLang = ''): Promise<{
   const torrent = attempt.torrent
 
   try {
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
   // Wait for metadata, but fail FAST when the swarm is genuinely dead: if not a single peer has
-  // connected after 12s, this release has no seeders — reject now so the caller can immediately try
-  // the next Spanish release instead of staring at "Switching…" for the full 25s. When peers HAVE
-  // connected (metadata just slow), give it the full window.
+  // connected after 6s, this release has no seeders — reject now so the caller can immediately try
+  // the next Spanish release instead of waiting for the hard cap. When peers HAVE connected
+  // (metadata just slow), give it up to 10s.
   await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Torrent resolution cancelled'))
     if (torrent.ready) return resolve()
     let settled = false
-    const finish = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(hard); clearTimeout(peerCheck); fn() } }
-    torrent.once('ready', () => finish(resolve))
-    torrent.once('error', (err: Error) => finish(() => reject(err)))
-    torrent.once('close', () => finish(() => reject(new Error('Torrent is no longer available'))))
+    const onAbort = () => finish(() => reject(new Error('Torrent resolution cancelled')))
+    const onReady = () => finish(resolve)
+    const onError = (err: Error) => finish(() => reject(err))
+    const onClose = () => finish(() => reject(new Error('Torrent is no longer available')))
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      torrent.removeListener?.('ready', onReady)
+      torrent.removeListener?.('error', onError)
+      torrent.removeListener?.('close', onClose)
+      clearTimeout(hard)
+      clearTimeout(peerCheck)
+      fn()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    torrent.once('ready', onReady)
+    torrent.once('error', onError)
+    torrent.once('close', onClose)
     const peerCheck = setTimeout(() => {
       if (!torrent.ready && (torrent.numPeers ?? 0) === 0) finish(() => reject(new Error('No peers found')))
-    }, 10_000)
-    const hard = setTimeout(() => finish(() => reject(new Error('No peers found (timed out fetching torrent metadata)'))), 20_000)
+    }, 6_000)
+    const hard = setTimeout(() => finish(() => reject(new Error('No peers found (timed out fetching torrent metadata)'))), 10_000)
   })
 
   const file = pickFile(torrent.files ?? [], requestedFileIdx)
@@ -765,7 +892,8 @@ async function resolveTorrent(magnet: string, audioLang = ''): Promise<{
   // Stream just this file (others stay deselected).
   try { torrent.files.forEach((f: any) => { if (f !== file) f.deselect?.() }) } catch { /* ignore */ }
   try { file.select?.() } catch { /* ignore */ }
-  await waitForTorrentStart(file, torrent)
+  await waitForTorrentStart(file, torrent, signal)
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
 
   // Ask the file what audio it really carries, then report the language that will ACTUALLY play:
   // the request if the release genuinely ships it, otherwise whatever `0:a:0?` will fall back to.
@@ -773,27 +901,44 @@ async function resolveTorrent(magnet: string, audioLang = ''): Promise<{
   // before — this must never turn a working stream into a failure.
   const requestedLang = (audioLang || '').toLowerCase().split(/[-_]/)[0] ?? ''
   const probedTracks = requestedLang ? await probeAudioTracks(file) : []
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
   const probedLangs = [...new Set(probedTracks.map((track) => track.lang).filter(Boolean))]
   let effectiveLang = requestedLang
   let selectedAudioStreamIndex: number | null = null
   if (requestedLang) {
     const selectedTrack = probedTracks.find((track) => track.lang === requestedLang)
-    if (!selectedTrack) {
+    if (selectedTrack) {
+      effectiveLang = selectedTrack.lang
+      selectedAudioStreamIndex = selectedTrack.streamIndex
+    } else if (
+      probedTracks.length === 1
+      && !probedTracks[0]!.lang
+      && parseLangs(name).includes(requestedLang)
+    ) {
+      effectiveLang = requestedLang
+      selectedAudioStreamIndex = probedTracks[0]!.streamIndex
+    } else {
       const described = probedTracks.map((track) => track.lang || 'und').join(', ') || 'unreadable'
       log(`"${name}" has no verified ${requestedLang} audio (streams: ${described})`)
       throw new Error('Release does not contain verified ' + (TORRENT_LANG_NAMES[requestedLang] ?? requestedLang.toUpperCase()) + ' audio')
     }
-    effectiveLang = selectedTrack.lang
-    selectedAudioStreamIndex = selectedTrack.streamIndex
   }
 
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
+  if (shuttingDown || !isLiveTorrentFile(torrent, file)) throw new Error('Torrent is no longer available')
+  const port = await ensureServer()
+  if (signal?.aborted) throw new Error('Torrent resolution cancelled')
   if (shuttingDown || !isLiveTorrentFile(torrent, file)) throw new Error('Torrent is no longer available')
   const token = `${torrent.infoHash}-${torrent.files.indexOf(file)}-${audioLang || "default"}`
-  served.set(token, { torrent, file, audioLang, audioStreamIndex: selectedAudioStreamIndex })
-  const unregister = () => served.delete(token)
+  served.get(token)?.unregister?.()
+  const unregister = () => {
+    torrent.removeListener?.('close', unregister)
+    torrent.removeListener?.('error', unregister)
+    if (served.get(token)?.unregister === unregister) served.delete(token)
+  }
+  served.set(token, { torrent, file, audioLang, audioStreamIndex: selectedAudioStreamIndex, unregister })
   torrent.once('close', unregister)
   torrent.once('error', unregister)
-  const port = await ensureServer()
   // MP4/WebM play directly (seekable); other containers are remuxed to MP4 by the server. The
   // .mp4 suffix keeps the player's isDirectVideo (native <video>) path happy either way.
   // Use `localhost` (not 127.0.0.1) so the URL matches the renderer CSP's `media-src
@@ -819,17 +964,49 @@ export function registerTorrentIpc() {
     try { return await getTorrentStreams(req) } catch (e) { log(`get-streams failed: ${(e as Error).message}`); return [] }
   }))
 
-  ipcMain.handle('torrent:resolve', trustedIpcHandler(async (_e, magnetInput: unknown, audioLangInput?: unknown) => {
+  ipcMain.handle('torrent:resolve', trustedIpcHandler(async (e, magnetInput: unknown, audioLangInput?: unknown) => {
     const magnet = magnetUriSchema.parse(magnetInput)
     const audioLang = audioLangInput === undefined ? undefined : audioLanguageSchema.parse(audioLangInput)
-    try { return await resolveTorrent(magnet, audioLang || '') } catch (e) { return { error: (e as Error).message } }
+    const rendererId = e.sender?.id
+    let controller: AbortController | undefined
+    let onDestroyed: (() => void) | undefined
+    if (typeof rendererId === 'number') {
+      activeTorrentResolves.get(rendererId)?.abort()
+      controller = new AbortController()
+      activeTorrentResolves.set(rendererId, controller)
+      onDestroyed = () => controller?.abort()
+      e.sender.once?.('destroyed', onDestroyed)
+    }
+    try {
+      return await resolveTorrent(magnet, audioLang || '', controller?.signal)
+    } catch (e) {
+      return { error: (e as Error).message }
+    } finally {
+      if (typeof rendererId === 'number' && controller && activeTorrentResolves.get(rendererId) === controller) {
+        activeTorrentResolves.delete(rendererId)
+      }
+      if (onDestroyed) {
+        e.sender?.removeListener?.('destroyed', onDestroyed)
+      }
+    }
+  }))
+
+  ipcMain.handle('torrent:cancel-resolve', trustedIpcHandler((e) => {
+    const rendererId = e.sender?.id
+    if (typeof rendererId === 'number') {
+      activeTorrentResolves.get(rendererId)?.abort()
+      activeTorrentResolves.delete(rendererId)
+    }
+    return { ok: true }
   }))
 }
 
 /** Called by the application's awaited before-quit hook. */
 export async function shutdownTorrentService(): Promise<void> {
   shuttingDown = true
-  served.clear()
+  for (const controller of activeTorrentResolves.values()) controller.abort()
+  activeTorrentResolves.clear()
+  clearServedEntries()
   bindTorrentDownloadSource(0, () => false)
   const activeServer = server
   const closeServer = activeServer ? new Promise<void>((resolve) => { activeServer.close(() => resolve()); activeServer.closeAllConnections() }) : Promise.resolve()

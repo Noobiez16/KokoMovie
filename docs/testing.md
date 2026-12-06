@@ -1,5 +1,37 @@
 # Testing and Regression Baseline
 
+## v2.2.0 navigation and playback
+
+Round 16 Windows release verification passed all 9/9 gates cleanly: `743` Vitest tests
+across `99` files (`0` failed, `0` skipped in `30.14s`, including `AppLoadingScreen.test.tsx`
+`6/6` fake-timer `1999ms`/`2000ms` post-`ended` boundary and dual-phase skip/cleanup tests),
+all `19` Electron end-to-end specs (`1.5m`: `dev-player-loading.spec.ts` `1/1`,
+`electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `2/2`, `platform-ui.spec.ts`
+`8/8`, `portable-download.spec.ts` `1/1`), production build (`189` Vite modules in `2.45s` +
+`tsc -p tsconfig.main.json`), TypeScript (`typecheck`), ESLint, `git diff --check`,
+license checks (`228` GPL-3.0-or-later packages + `3` LGPL FFmpeg targets), and
+`npm run audit:production` (`Production audit passed with no high or critical findings.`
+after migrating to `zod` `^4.6.7`, `react-router-dom` `7.18.7`, `cross-spawn@7.1.2`,
+`ws@7.5.14`/`8.23.1`, `ip-address` `^10.7.4` (`10.7.7`), and `ip: npm:@webpod/ip@0.6.1`).
+
+- `npm test` checks main-process lifecycle/cache bounds (`main-lifecycle-leaks.test.ts` 5 tests: diagnostics TTL/bounds, import timer cleanup, extractor abort listeners, stream-segment 502 cleanup, proxy tunnel teardown), scoped player recovery and unmount leak/race guards (`PlayerHost.test.tsx`, `VideoPlayer.test.tsx` provider-switch recovery + `streamTimer`/`autoSyncResetTimerRef` cleanup), credential hydration without keychain writes, Settings unmount safety (`settings-groups.test.tsx`), maturity filtering and certification deduplication, `.km-brand` hover video mounting and reduced-motion guard (`platform-navigation.test.tsx`), `AppLoadingScreen.test.tsx` 4.90s transparent echo intro + 2000ms post-intro loader skip/fallback/timer contracts, `ContentRow.test.tsx` (single-click scrolling, rapid stacked clicks, edge disabled states, reduced-motion scroll behavior), `hbo-series-detail.test.tsx` (cast portrait strip, monogram fallback, `raceWithTimeout` timer clear, `redactStreamUrlForLog` token redaction), and release metadata across both manifests and the lockfile.
+- `npm run build` followed by `npm run test:e2e --workspace=client` runs the desktop
+  suite using isolated profiles and local fixtures. The navigation test starts
+  with standard motion enabled, pauses the Movies catalog response, and checks
+  click-to-selection in under 300 ms for Movies, Series and Library. It also checks
+  that a hover requests data before navigation. The Electron boundary test checks
+  that the running app reports the version in the client manifest.
+- The Vite regression starts with an empty dependency cache, injects a 504 for the
+  HLS module, and verifies that reloading from the player alert fetches the module
+  successfully and decodes a local HLS fixture. The native playback cases decode
+  local 720p and 1080p video and check that the media element survives fullscreen
+  changes.
+
+If an existing development tab requests a stale dependency, restart the local Vite
+server and reload the tab. To regenerate the dependency cache in a renderer-only
+session, run `npm run dev --workspace=client -- --force`.
+[Vite dependency prebundling](https://vite.dev/guide/dep-pre-bundling.html)
+
 ## v2.0.0 Linux CI recovery
 
 The first tag run (`37695253042`) stopped before packaging or publication. Quality

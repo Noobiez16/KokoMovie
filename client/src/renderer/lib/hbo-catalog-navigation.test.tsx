@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -41,6 +41,8 @@ it('keeps episode resume state and backdrop on a landscape card', async () => {
 for (const reduced of [false, true]) {
   it(`supports keyboard row arrows with reduced motion ${reduced}`, async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(600)
     const scrollBy = vi.fn()
     Object.defineProperty(HTMLElement.prototype, 'scrollBy', { configurable: true, value: scrollBy })
     render(<MemoryRouter><ContentRow title="Resume" items={[item]} variant="landscape" /></MemoryRouter>)
@@ -50,6 +52,20 @@ for (const reduced of [false, true]) {
     vi.unstubAllGlobals()
   })
 }
+it('disables the carousel arrow when the track reaches its scroll edge', () => {
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300)
+  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(600)
+  const { container } = render(<MemoryRouter><ContentRow title="Resume" items={[item]} variant="landscape" /></MemoryRouter>)
+  const previous = screen.getByRole<HTMLButtonElement>('button', { name: 'Resume: common.previous' })
+  const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Resume: common.next' })
+  expect(previous.disabled).toBe(true)
+  expect(next.disabled).toBe(false)
+  const track = container.querySelector('.km-row-track')!
+  track.scrollLeft = 300
+  fireEvent.scroll(track)
+  expect(previous.disabled).toBe(false)
+  expect(next.disabled).toBe(true)
+})
 
 it('links real genres to the series category and tolerates an optional genre failure', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

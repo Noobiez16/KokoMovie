@@ -175,3 +175,63 @@ it('keeps cache during cancelled audio probing until FFmpeg actually closes', as
   expect(existsSync(path)).toBe(false)
   await caches.shutdown()
 })
+
+it('parses BCP-47 tags, falls back to metadata title on und, and sorts commentary tracks last', async () => {
+  const input = new PassThrough()
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
+  const release = vi.fn()
+  const normalize = (tag: string) => {
+    const raw = tag.trim().toLowerCase()
+    if (!raw || raw === 'und') return ''
+    if (raw === 'eng') return 'en'
+    if (raw.startsWith('es-') || raw.includes('español') || raw.includes('latino')) return 'es'
+    return ''
+  }
+
+  const result = probeTorrentAudio({ length: 4, createReadStream: () => input }, () => child as any, () => release, normalize)
+  input.end(Buffer.from('data'))
+  await new Promise<void>((done) => input.once('end', done))
+  child.stderr.write([
+    '  Stream #0:1(eng): Audio: ac3, 48000 Hz, stereo, fltp',
+    '    Metadata:',
+    '      title           : Director Commentary',
+    '  Stream #0:2(und): Audio: aac (LC), 48000 Hz, 5.1, fltp',
+    '    Metadata:',
+    '      title           : Español Latino',
+    '  Stream #0:3(es-419): Audio: eac3, 48000 Hz, 5.1, fltp',
+  ].join('\n'))
+  child.emit('close', 1)
+
+  await expect(result).resolves.toEqual([
+    { streamIndex: 2, lang: 'es' },
+    { streamIndex: 3, lang: 'es' },
+    { streamIndex: 1, lang: 'en' },
+  ])
+  expect(release).toHaveBeenCalledOnce()
+})
+
+it('prioritizes non-commentary (default) tracks ahead of non-default tracks of the same language', async () => {
+  const input = new PassThrough()
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() })
+  const release = vi.fn()
+  const normalize = (tag: string) => (tag.trim().toLowerCase() === 'spa' ? 'es' : '')
+
+  const result = probeTorrentAudio({ length: 4, createReadStream: () => input }, () => child as any, () => release, normalize)
+  input.end(Buffer.from('data'))
+  await new Promise<void>((done) => input.once('end', done))
+  child.stderr.write([
+    '  Stream #0:1(spa): Audio: aac, 48000 Hz, stereo, fltp',
+    '    Metadata:',
+    '      title           : Castellano Commentary',
+    '  Stream #0:2(spa): Audio: ac3, 48000 Hz, 5.1, fltp',
+    '  Stream #0:3(spa): Audio: eac3, 48000 Hz, 5.1, fltp (default)',
+  ].join('\n'))
+  child.emit('close', 1)
+
+  await expect(result).resolves.toEqual([
+    { streamIndex: 3, lang: 'es' },
+    { streamIndex: 2, lang: 'es' },
+    { streamIndex: 1, lang: 'es' },
+  ])
+  expect(release).toHaveBeenCalledOnce()
+})

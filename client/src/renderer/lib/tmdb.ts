@@ -136,7 +136,7 @@ export function tmdbCatalogSource(...values: unknown[]): 'tmdb' | 'cache' {
 function tmdbImageUrl(path: string | null, size: 'w185' | 'w300' | 'w500' | 'w1280'): string | null {
   if (!path) return null
   if (/^(?:https?:|offline:|catalog-cache:)/.test(path)) return path
-  return typeof window !== 'undefined' && window.electronAPI
+  return typeof window !== 'undefined' && window.electronAPI && !(window.electronAPI as { __isBrowserDevShim?: boolean }).__isBrowserDevShim
     ? `catalog-cache://image/${size}${path}`
     : `${TMDB_IMG}/${size}${path}`
 }

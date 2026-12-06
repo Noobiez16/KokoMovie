@@ -1,10 +1,10 @@
 # KokoMovie — Security Audit
 
-**Version:** 1.5.2
-**Date:** 2026-08-08
+**Source Version:** 2.2.0 (superseding the historical v1.5.2 baseline from 2026-08-08)
+**Updated:** 2026-12-05
 **Scope:** The Electron desktop client in `client/` — the only shipped component
 **Framework:** OWASP Top 10 (2021) + Electron security checklist
-**Runtime:** Electron 43.2.0 · Chromium 150 · Node.js 24.18.0
+**Runtime:** Electron 43.4.1 · Chromium 150 · Node.js 24.18.1
 
 > **Supersedes the pre-1.5.0 audit.** Every claim below was re-verified against current source.
 > The previous revision of this document described microservices, JWT/RS256 sessions, bcrypt,
@@ -29,121 +29,116 @@ renderer content, and path handling do.
 | A01 Broken Access Control | N/A | Single local user; no server, no roles, no cross-tenant data |
 | A02 Cryptographic Failures | PASS | Downloaded segments AES-256-GCM; TMDB credential in the OS keychain (`keytar`), never on disk in plaintext |
 | A03 Injection | PASS | `better-sqlite3` prepared statements throughout; Zod schemas on IPC; FFmpeg spawned via `spawn()` with an argument array, never a shell |
-| A04 Insecure Design | REVIEW | Extraction windows run hostile pages with `webSecurity` disabled — accepted, compensated, documented below |
-| A05 Security Misconfiguration | REVIEW | Main window fully hardened; production CSP still carries `'unsafe-inline' 'unsafe-eval'` and broad `https:` fallbacks |
+| A04 Insecure Design | PASS | Both main and extraction windows enforce `contextIsolation`, `sandbox`, `webSecurity: true`, and `nodeIntegration: false` |
+| A05 Security Misconfiguration | REVIEW | Main window hardened with `script-src 'self'` in production (`PRODUCTION_RENDERER_CSP`); `style-src 'unsafe-inline'`, bare `frame-src https:`, and `media-src http:` remain |
 | A06 Vulnerable Components | PASS | `npm run audit:production` gates every high/critical production advisory; one reviewed exception |
 | A07 Auth & Session Failures | N/A | No authentication exists |
 | A08 Software/Data Integrity | REVIEW | Updater is HTTPS with SHA-512 block-map verification; installers are unsigned |
 | A09 Logging & Monitoring | PASS | Rotating, size-bounded, redacted local diagnostics; nothing transmitted automatically |
-| A10 SSRF | PASS | API proxy allowlisted to TMDB/GitHub; stream proxy rejects private, loopback, link-local, and credentialed targets |
+| A10 SSRF | PASS | API proxy allowlisted to `api.github.com` (`tmdb:*` isolated); stream proxy rejects private, loopback, link-local, and credentialed targets |
 
 ---
 
 ## Electron process isolation
 
-### Main window — `client/src/main/index.ts:57`
+### Main window — `client/src/main/index.ts:64`
 
 | Control | Value | Line |
 |---|---|---|
-| `contextIsolation` | `true` | `index.ts:68` |
-| `nodeIntegration` | `false` | `index.ts:69` |
-| `nodeIntegrationInSubFrames` | `false` | `index.ts:70` |
-| `sandbox` | `true` | `index.ts:71` |
-| `webSecurity` | `true` | `index.ts:72` |
-| `allowRunningInsecureContent` | `false` | `index.ts:73` |
-| `webviewTag` | `false` | `index.ts:79` |
-| `experimentalFeatures` | `false` | `index.ts:80` |
-| `plugins` | `false` | `index.ts:78` |
-| Popups | denied via `setWindowOpenHandler` | `index.ts:112` |
-| Navigation | restricted via `will-navigate` | `index.ts:118` |
+| `contextIsolation` | `true` | `index.ts:76` |
+| `nodeIntegration` | `false` | `index.ts:77` |
+| `nodeIntegrationInSubFrames` | `false` | `index.ts:78` |
+| `sandbox` | `true` | `index.ts:79` |
+| `webSecurity` | `true` | `index.ts:80` |
+| `allowRunningInsecureContent` | `false` | `index.ts:81` |
+| `webviewTag` | `false` | `index.ts:87` |
+| `experimentalFeatures` | `false` | `index.ts:88` |
+| `plugins` | `false` | `index.ts:86` |
+| Popups | denied (`https:` opened externally via `setWindowOpenHandler`) | `index.ts:129` |
+| Navigation | restricted via `will-navigate` (`isTrustedRendererUrl`) | `index.ts:135` |
 
 The preload (`client/src/main/preload.ts`) exposes only named methods through `contextBridge`.
 Raw `ipcRenderer` is never exposed.
 
-### Extraction windows — `client/src/main/stream-extractor/index.ts:203`
+### Extraction windows — `client/src/main/stream-extractor/index.ts:223`
 
-This is the application's highest-risk surface: it loads attacker-influenced provider pages in
-Electron-controlled Chromium.
+This surface loads third-party provider pages in Electron-controlled Chromium.
 
 | Control | Value | Line |
 |---|---|---|
-| Session | fresh random ephemeral partition per attempt | `stream-extractor/index.ts:197` |
-| `contextIsolation` | `true` | `:214` |
-| `nodeIntegration` | `false` | `:212` |
-| `sandbox` | `true` | `:215` |
-| `webviewTag` | `false` | `:216` |
-| `allowRunningInsecureContent` | `false` | `:217` |
-| **`webSecurity`** | **`false`** unless `FORCE_WEB_SECURITY=true` | `:223` |
-| Permissions | all denied | `:200` |
-| Downloads | cancelled | `:201` |
-| Popups | denied | `:246` |
-| Navigation | non-`http(s)` protocols blocked | `:237` |
-| Concurrency | capped at `MAX_EXTRACTION_WINDOWS` | `:229` |
-| Lifetime | bounded by timeout + `AbortSignal` | `:236`, `:262` |
-| Teardown | listeners removed, window destroyed, `clearStorageData()` | `:277`–`:284` |
+| Session | fresh random ephemeral partition per attempt | `stream-extractor/index.ts:216` |
+| `contextIsolation` | `true` | `:234` |
+| `nodeIntegration` | `false` | `:232` |
+| `nodeIntegrationInSubFrames` | `false` | `:233` |
+| `sandbox` | `true` | `:235` |
+| `webviewTag` | `false` | `:236` |
+| `allowRunningInsecureContent` | `false` | `:237` |
+| **`webSecurity`** | **`true`** | `:239` |
+| Permissions | all denied | `:220` |
+| Downloads | cancelled | `:221` |
+| Popups | denied | `:263` |
+| Navigation | non-`http(s)` / non-`about:blank` protocols blocked | `:250` |
+| Host resolution cache & abort signals | `MAX_HOST_RESOLUTION_CACHE = 512`, `{ once: true }` / listener cleanup | `:89`, `:449` |
 
-**Accepted risk (unchanged, rank 1).** `webSecurity: false` is required because providers serve
-manifests and segments without CORS headers. The compensating controls are that the window has no
-Node access, no persistent session, no permissions, no popups, no downloads, no images, a bounded
-lifetime, and a wiped partition. It never touches the main window's session. Tightening this
-requires provider parity tests first.
+Every extraction attempt runs with `webSecurity: true`, no Node access, an ephemeral session,
+denied permissions/popups/downloads, disabled images, and bounded timeouts/teardown (`filtering-proxy.ts` adds a `30s` tunnel timeout and symmetric socket cleanup).
 
 ---
 
-## Content Security Policy — `client/src/main/index.ts:138`
+## Content Security Policy — `client/src/main/content-security-policy.ts`
 
-Production policy actually shipped:
+Production policy shipped (`PRODUCTION_RENDERER_CSP`, injected on trusted `mainFrame` responses at `client/src/main/index.ts:160`):
 
 ```
 default-src 'self'
-script-src  'self' 'unsafe-inline' 'unsafe-eval' https://*.youtube.com https://www.youtube.com
-            https://s.ytimg.com https://static.doubleclick.net https://www.google.com
+script-src  'self'
+worker-src  'self' blob:
 style-src   'self' 'unsafe-inline' https:
-media-src   'self' blob: https: http: http://localhost:* offline:
-connect-src 'self' http://localhost:* ws://localhost:* https: offline:
+media-src   'self' blob: https: http: offline:
+connect-src 'self' http://localhost:* http://127.0.0.1:* https: offline:
 img-src     'self' data: blob: https: catalog-cache: offline:
-frame-src   'self' https://*.youtube.com https://*.youtube-nocookie.com https://*.ytimg.com https:
+frame-src   https:
 font-src    'self' data: https:
+object-src  'none'
+base-uri    'none'
+form-action 'none'
 ```
 
-**Status: REVIEW, not PASS.** Three weaknesses are knowingly retained:
+**Status: REVIEW.** `script-src` strictly enforces `'self'` (development-only Vite allowances for `'unsafe-inline'`, `'unsafe-eval'`, and `ws://localhost:*` are scoped behind `isDev`). Two broader surface entries remain knowingly retained:
 
-1. `script-src` allows `'unsafe-inline'` and `'unsafe-eval'`. Removing them requires reworking the
-   YouTube trailer iframe embed and verifying the Vite production bundle needs no `eval`.
-2. `media-src` allows plain `http:`, needed because some provider CDNs still serve segments over
-   HTTP. This permits cleartext media transport.
-3. `frame-src` ends in a bare `https:`, which is broader than the YouTube-only intent expressed by
-   the preceding entries.
+1. `style-src` allows `'unsafe-inline'` and `https:`; `frame-src` uses `https:` to remain compatible with provider/trailer embeds.
+2. `media-src` allows plain `http:` because some third-party CDNs serve media segments over HTTP.
 
-The `catalog-cache:` and `offline:` schemes are registered as privileged/secure/standard before
-`app.ready` (`index.ts:33`) and served through `protocol.handle` (`catalog-artwork.ts:64`,
-`index.ts:186`) — the modern API, not the removed `registerFileProtocol` family.
+The `offline:` and `catalog-cache:` schemes are registered as privileged/secure/standard before
+`app.ready` (`index.ts:38`) and served through `protocol.handle` (`index.ts:186`, `catalog-artwork.ts`)
+— the modern API, not the removed `registerFileProtocol` family.
 
 ---
 
 ## IPC boundary
 
-- **Sender validation.** `assertTrustedRenderer` (`ipc/security.ts:6`) accepts only `file:` frames
-  or the two development origins `http://localhost:5173` / `http://127.0.0.1:5173`; anything else
-  throws `Untrusted IPC sender`.
-- **Payload validation.** Zod schemas cover the API proxy, keychain credentials, download IDs,
+- **Sender validation.** `assertTrustedRenderer` (`ipc/security.ts:32`) validates trusted
+  `mainFrame` identity and exact renderer URL (`isTrustedRendererUrl`), throwing
+  `Untrusted IPC sender` on mismatch.
+- **Payload validation.** Zod v4 (`^4.6.7`, migrated with explicit `z.record(keySchema, valueSchema)` and `code: 'custom'` contracts across `ipc/security.ts`, `providers/contracts.ts`, `download-contracts.ts`, `library-portability.ts`, and `ipc/tmdb-repository.ts`) covers the API proxy, keychain credentials, download IDs,
   metadata, headers, subtitles, artwork, source URLs, destination folders, provider requests, and
-  library import files.
-- **API proxy.** `validateApiProxyUrl` allows only HTTPS `api.themoviedb.org` and `api.github.com`
-  on port 443, method `GET` only, and only the `accept`, `authorization`, and
-  `x-github-api-version` request headers (`ipc/security.ts:20`). Credentialed URLs, look-alike
-  hosts, alternate ports, and request bodies are rejected. Covered by
-  `client/src/renderer/lib/security-boundaries.test.ts`.
+  library import files, while ephemeral pending previews/imports are bounded (`MAX_PENDING_PREVIEWS = 10`
+  in `diagnostics.ts`, `MAX_PENDING_IMPORTS = 3` in `library-portability.ts`).
+- **API proxy.** `validateApiProxyUrl` allows only HTTPS `api.github.com` on port 443, method `GET`
+  only, `MAX_RESPONSE_BYTES = 5 MiB`, 20s timeout, and only `accept`, `authorization`, and
+  `x-github-api-version` headers (`ipc/security.ts:70`–`:105`, `ipc/api-proxy.ts`); TMDB requests run
+  through dedicated `tmdb:*` IPC handlers (`ipc/tmdb-repository.ts`). Covered by
+  `client/src/renderer/lib/security-boundaries.test.ts` and `main-lifecycle-leaks.test.ts`.
 - **Legacy surface.** The dormant auth/refresh-token and `oauth:callback` handlers noted in Phase 1
-  were removed with the account UI in Phase 9.
+  were removed with the account UI in Phase 9, and renderer stream log lines strip query/credential
+  parameters (`kmc`, `token`) via `redactStreamUrlForLog` in `ContentDetail.tsx`.
 
 ## Local network services
 
-The HLS/subtitle proxy (`ipc/providers.ts:941`) and the torrent server (`ipc/torrent.ts:501`) both
+The HLS/subtitle proxy (`ipc/providers.ts:1015`) and the torrent server (`ipc/torrent.ts:742`) both
 bind explicitly to `127.0.0.1` on an ephemeral port and are unreachable off-host. The stream proxy
 rejects private, loopback, link-local, multicast, credentialed, non-HTTP(S), and undeclared
-redirect targets; the same policy is reused for downloads and is covered by 19 assertions in
-`provider-network-policy.test.ts`.
+redirect targets; the same policy is reused for downloads and is covered in `provider-network-policy.test.ts`.
 
 ## Local data
 
@@ -166,11 +161,11 @@ a manual save dialog. Nothing is transmitted automatically. No telemetry or anal
 ## Supply chain and distribution
 
 - **Dependency audit policy.** `npm run audit:production` fails on every high or critical
-  production advisory without exceptions. The previously reviewed React Router advisory is no
-  longer reported and its fail-closed temporary exception was removed for v1.5.2.
+  production advisory without exceptions and exits `0` (`Production audit passed with no high or critical findings.`) after upgrading `zod` (`^3.25.76` → `^4.6.7`), bumping `react-router-dom` (`7.18.2` → `7.18.7`), updating `cross-spawn@7.1.2` and `ws@7.5.14`/`8.23.1`, and pinning root `overrides` `ip-address: ^10.7.4` (`10.7.7`) and `ip: npm:@webpod/ip@0.6.1` (`MIT`) to eliminate `ip@2.0.1` (`GHSA-2p57-rm9w-gvfp`).
 - **Licence gate.** `npm run check:licenses` fails on any production dependency that is
   undeclared, unrecognised, or incompatible with GPL-3.0-or-later distribution, and re-verifies the
-  bundled FFmpeg's recorded provenance.
+  bundled FFmpeg's recorded provenance (`228` GPL-3.0-or-later compatible production packages;
+  `3` vendored FFmpeg target(s) verified LGPL).
 - **Bundled FFmpeg.** Replaced GPL `ffmpeg-static` with a pinned LGPL-3.0 build. The archive is
   SHA-256 verified and the configure string is read back out of the binary and rejected if it
   contains `--enable-gpl`, `--enable-nonfree`, `--enable-libx264`, `--enable-libx265`, or
@@ -190,11 +185,10 @@ a manual save dialog. Nothing is transmitted automatically. No telemetry or anal
 
 | # | Severity | Finding | Disposition |
 |---|---|---|---|
-| 1 | High | Extraction windows run hostile pages with `webSecurity: false` | Accepted; compensated by ephemeral partition, sandbox, denied permissions/popups/downloads, bounded lifetime. Needs provider parity tests before tightening. |
-| 2 | Medium | Production CSP retains `'unsafe-inline'`, `'unsafe-eval'`, bare `https:` in `frame-src`, and `http:` in `media-src` | Open. Requires reworking the YouTube embed and confirming provider HTTPS coverage. |
-| 3 | Medium | Windows and Linux installers are unsigned | Open, documented. Mitigated by published SHA-256 checksums. |
-| 4 | Low | Provider/CDN behaviour is externally unstable | Accepted; circuit breaker plus redacted diagnostics. |
-| 5 | Low | Torrent playback joins a public swarm with the user's IP | Accepted and surfaced in Settings with a VPN recommendation. |
+| 1 | Medium | Production CSP retains `'unsafe-inline'` in `style-src`, bare `https:` in `frame-src`, and `http:` in `media-src` (`script-src 'self'` already hardened) | Open. Requires confirming provider HTTPS/embed compatibility. |
+| 2 | Medium | Windows and Linux installers are unsigned | Open, documented. Mitigated by published SHA-256 checksums. |
+| 3 | Low | Provider/CDN behaviour is externally unstable | Accepted; circuit breaker plus redacted diagnostics. |
+| 4 | Low | Torrent playback joins a public swarm with the user's IP | Accepted and surfaced in Settings with a VPN recommendation. |
 
 ## Verification commands
 

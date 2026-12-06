@@ -256,18 +256,28 @@ export const catalogApi = {
     const c = client()
     const type = params.type
     const trendingType = type === 'movie' ? 'movie' : type === 'series' ? 'tv' : 'all'
-    const trendingPage = await c.trending(trendingType, 1)
-    const trending = await applyCatalogMaturity(summaries(trendingPage.results).slice(0, 20), c)
-
     const rowGenres = GENRES.slice(0, 8)
-    const rowPages = await Promise.all(
-      rowGenres.map((g) => (type === 'series' ? c.discoverTv(g.tvId) : c.discoverMovie(g.movieId))),
-    )
-    const rows: HomeRow[] = (await Promise.all(rowGenres
-      .map(async (g, i) => ({
+    const [maximum, trendingPage, ...rowPages] = await Promise.all([
+      savedMaturityMaximum(),
+      c.trending(trendingType, 1),
+      ...rowGenres.map((g) => (type === 'series' ? c.discoverTv(g.tvId) : c.discoverMovie(g.movieId))),
+    ])
+    const region = certificationRegionForLocale(i18n.language)
+    const certifications = new Map<string, Promise<string | null>>()
+    const [trending, ...rowItems] = await Promise.all([trendingPage, ...rowPages].map((page) =>
+      filterByMaturity(summaries(page.results).slice(0, 20), maximum, region, (item) => {
+        const cached = certifications.get(item.id)
+        if (cached) return cached
+        const rating = loadSummaryCertification(c, item, region)
+        certifications.set(item.id, rating)
+        return rating
+      }),
+    ))
+    const rows: HomeRow[] = rowGenres
+      .map((g, i) => ({
         genre: { id: g.slug, name: g.name, slug: g.slug },
-        items: await applyCatalogMaturity(summaries(rowPages[i]!.results).slice(0, 20), c),
-      }))))
+        items: rowItems[i]!,
+      }))
       .filter((r) => r.items.length > 0)
 
     const featured = trending[0] ?? null

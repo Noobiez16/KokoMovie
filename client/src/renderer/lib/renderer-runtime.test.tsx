@@ -14,7 +14,6 @@ vi.mock('react-dom/client', async (original) => {
 })
 vi.mock('../App', () => ({ App: () => { state.appRender(); return <p>Desktop application mounted</p> } }))
 vi.mock('../i18n/LocaleBootstrap', () => ({ LocaleBootstrap: ({ children }: { children: ReactNode }) => children }))
-vi.mock('@tanstack/react-query-devtools', () => ({ ReactQueryDevtools: () => null }))
 
 beforeEach(() => {
   vi.resetModules()

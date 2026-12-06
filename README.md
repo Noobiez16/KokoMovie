@@ -4,9 +4,9 @@
 
 # KokoMovie
 
-**A local movie and TV library with catalog discovery, playback and offline files.**
+**A free desktop app to discover, stream, and save movies and TV shows — all from one place.**
 
-[![Version](https://img.shields.io/badge/version-2.0.0-8B5CF6?style=for-the-badge)](https://github.com/Noobiez16/KokoMovie/releases)
+[![Version 2.2.0](https://img.shields.io/badge/version-2.2.0-8B5CF6?style=for-the-badge)](docs/changelog.md)
 [![Platforms](https://img.shields.io/badge/Windows%20·%20Linux%20·%20macOS-100B21?style=for-the-badge&labelColor=8B5CF6)](#download)
 [![Auto-Update](https://img.shields.io/badge/updates-automatic-A78BFA?style=for-the-badge)](#automatic-updates)
 
@@ -16,8 +16,7 @@
 
 ## Download
 
-Pick your system and click to grab the latest version from the
-**[Releases page](https://github.com/Noobiez16/KokoMovie/releases/latest)**:
+Pick your operating system to download the latest installer from the **[Releases page](https://github.com/Noobiez16/KokoMovie/releases/latest)**:
 
 <div align="center">
 
@@ -27,154 +26,123 @@ Pick your system and click to grab the latest version from the
 &nbsp;
 [![Download for Linux (AppImage)](https://img.shields.io/badge/Linux-Download%20.AppImage-A78BFA?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/Noobiez16/KokoMovie/releases/latest)
 
-Linux downloads are published separately for **x64/amd64** and **ARM64/aarch64**. Choose the
-artifact whose architecture matches `uname -m` (`x86_64` → `x64`, `aarch64` → `arm64`).
+Choose **x64** for most PCs and laptops, or **ARM64** for ARM-based Linux devices.
 
 </div>
 
-> **On macOS?** A ready-made installer isn't published yet. You can build the app
-> yourself — see [For Developers](#for-developers) below.
+> **Using a Mac?** A ready-to-install macOS `.dmg` is not published yet — you can build it from source using the steps inside [For Developers](#for-developers) below.
 
 ---
 
-## What is KokoMovie?
+## Why KokoMovie?
 
-**KokoMovie 2.0.0** introduces an HBO Max-inspired desktop composition:
-top navigation with the original centered logo, cinematic title artwork, a landscape
-Continue Watching row, genre navigation and keyboard-operated season tabs. The clean header
-has no separator line; My Library joins saved titles and viewing history under one menu entry.
-Search expands left in the header and suggests titles below the field as you type, keeping
-the current page until you select a detail. It contracts right when dismissed; an empty or
-one-character field shows no instructional panel. Existing `/search` links retain filters and pagination.
-Hero/detail artwork shows its complete frame on large and ultrawide screens, with fluid height
-and higher-resolution trusted artwork when needed. Playback exposes real 720p/1080p choices;
-unavailable variants are disabled, and direct videos report their decoded quality.
-The existing purple palette and logo bytes are preserved;
-motion respects the system's reduced-motion preference. Login and profiles are not added.
-It also adds permanent completed downloads, controlled
-transfer teardown and a stricter renderer script policy.
-The `v2.0.0` tag runs installer builds and publication through
-[GitHub Actions](https://github.com/Noobiez16/KokoMovie/actions/workflows/electron-release.yml).
-Downloads become available when the release workflow succeeds. See
-[current state](docs/current-state.md) for verified scope.
+**KokoMovie 2.2.0** makes browsing, watching, and keeping track of movies and series feel effortless on desktop. Launch into a calm animated palm intro and brief loading screen (which you can click or press `Escape` / `Space` / `Enter` to skip anytime), then explore thousands of titles in a clean, distraction-free player with no accounts to pay for and no cloud tracking.
 
-KokoMovie brings catalog discovery, local library records and playback into one desktop
-interface. Search titles, review their details, choose a source or play saved media.
-External catalog access uses your TMDB credential; source availability depends on providers.
-
-- **A real catalog** — posters, ratings, cast, and descriptions for thousands of titles
-- **Source discovery** — prefers available non-CAM sources at 4K, 1440p, 1080p, then 720p; manual selection, visible errors and retries remain available
-- **Built-in player** — quality options, subtitles, Picture-in-Picture, and keyboard shortcuts
-- **On-device storage** — watchlists, history, and preferences are stored locally on your machine
-- **Watch offline** — completed portable MP4 files stay until you remove them; equal-title downloads receive distinct filenames
-- **Release updates** — optional update checks for published builds
-- **English, Español, Français** — switch the localised interface in Settings, with no restart
-- **Built-in diagnostics** — advanced users can open Developer Tools from the View menu to inspect console errors
+- **Rich Movie & TV Catalog** — Posters, ratings, trailers, episode guides, cast portraits, and recommendations powered by your free TMDB key
+- **Instant Header Search** — Start typing anywhere in the top bar to see matching posters and jump straight to any title
+- **Smooth Built-in Player** — Automatic best-quality selection (up to 4K when available), manual source switching, subtitles, Picture-in-Picture, and keyboard shortcuts
+- **Private Local Library** — Continue Watching, Watchlist, and playback history stay saved directly on your computer
+- **Watch Offline** — Download compatible titles as portable MP4 files you can keep and play without internet
+- **English, Español, Français** — Switch languages anytime in Settings without restarting the app
+- **Automatic Updates** — New versions download quietly in the background so you stay up to date
 
 ---
 
-## Desktop preview
+## Preview
 
-Actual screenshots of KokoMovie 2.0.0 with the live catalog. Titles and artwork change
-with catalog availability and the selected interface language.
+Actual `1440×900` (`en-US`) screenshots of **KokoMovie 2.2.0** running with a live catalog:
 
-**Home — featured artwork and trending titles**
+**Home — clean transparent top bar, featured spotlight, and trending rows**
 
-![KokoMovie home with cinematic artwork and a gallery of trending posters](docs/screenshots/home.png)
+![KokoMovie 2.2.0 home screen with transparent navbar, circular palm emblem, featured hero banner, and Trending Now row](docs/screenshots/home.png)
 
 <details>
-<summary>Explore the catalog galleries, title details and instant search</summary>
+<summary><strong>More screenshots</strong> — Catalog, Title Details, Instant Search &amp; Settings</summary>
 
-**Catalog galleries**
+**Catalog — browse by genre with smooth pill navigation and poster grids**
 
-![KokoMovie catalog with poster galleries organized by genre](docs/screenshots/catalog-gallery.png)
+![KokoMovie 2.2.0 Action catalog gallery with centered genre pills, pagination counter, and poster grid](docs/screenshots/catalog-gallery.png)
 
-**Title details and recommendations**
+**Title details — backdrop, ratings, cast portraits, and recommendations**
 
-![KokoMovie title details with synopsis, cast and recommended titles](docs/screenshots/title-details.png)
+![KokoMovie 2.2.0 title details page with feathered backdrop, ratings, action controls, and circular Cast portrait strip](docs/screenshots/title-details.png)
 
-**Instant search**
+**Instant search — live suggestions right from the header**
 
-![KokoMovie expanded header search with live poster and title suggestions](docs/screenshots/inline-search.png)
+![KokoMovie 2.2.0 expanded header search showing live suggested titles, posters, ratings, and View results](docs/screenshots/inline-search.png)
+
+**Settings — language, portable library, playback, updates, and privacy controls**
+
+![KokoMovie 2.2.0 Settings on the Preferences tab showing Languages, Portable Library, Playback, Application Updates, and Privacy](docs/screenshots/settings.png)
 
 </details>
 
 ---
 
-## Automatic Updates
-
-You only download KokoMovie once. After that, it **checks for new versions on its own**
-and installs them quietly in the background — the next time you open the app, you're
-already on the latest version. No re-downloading, no reinstalling.
-
-> On Linux, automatic updates work with the **AppImage** version. The `.deb` package
-> is updated like other system apps when you reinstall it.
-
----
-
 ## Getting Started
 
-1. **Download and install** KokoMovie for your system (buttons above).
-2. **Add a free TMDB key** so the catalog fills with movies and shows
-   (one-time, 2 minutes — see below).
-3. **Browse or search**, click any poster, and press **Watch**. That's it.
+1. **Download and install** KokoMovie using the buttons above.
+2. **Add your free TMDB key** so the catalog loads posters, descriptions, and ratings (one-time setup, takes about 1 minute).
+3. **Browse or search**, pick any movie or episode, and press **Watch**.
 
 ### Getting your free TMDB key
 
-KokoMovie uses [TMDB](https://www.themoviedb.org/) (the same free movie database behind
-many popular apps) to show posters, titles, and details. It's free and takes a minute:
+KokoMovie uses [TMDB](https://www.themoviedb.org/) (a free community movie and TV database) to display catalog details:
 
 1. Create a free account at [themoviedb.org](https://www.themoviedb.org/).
-2. Go to **[Settings → API](https://www.themoviedb.org/settings/api)** and request a key
-   (choose "Developer", non-commercial use — it's instant).
+2. Open **[Settings → API](https://www.themoviedb.org/settings/api)** and request a free **Developer** key.
 3. Copy your **API Key** or **Read Access Token**.
-4. In KokoMovie, open **Settings → API Configuration**, paste the key, and click
-   **Validate & Save**. Done — your key is stored securely on your device.
+4. Inside KokoMovie, open **Settings → API Configuration**, paste the key, and click **Validate & Save**. Your key stays stored locally on your device.
+
+---
+
+## Automatic Updates
+
+You only need to install KokoMovie once. After that, it checks for published updates automatically and installs them quietly in the background — the next time you open the app, you'll be on the latest version.
+
+> On Linux, automatic updates apply to the **AppImage** release. `.deb` packages are updated manually when you install a newer release.
 
 ---
 
 ## FAQ
 
-**Is it free?** Yes. There are no subscriptions or accounts to pay for.
+**Is KokoMovie free?**
+Yes. It is free, open-source software with no subscriptions, ads, or paid accounts.
 
-**Where do the movies come from?** KokoMovie doesn't host any videos. When you press
-Watch, it locates a stream from third-party sources — the same ones you'd find browsing
-the web — and plays it in its built-in player.
+**Where do the streams come from?**
+KokoMovie does not host or upload any video files. When you click **Watch**, the app searches public third-party sources and plays the stream inside its built-in player. Availability depends on those external sources.
 
-**Do I need the TMDB key?** Yes, to see the catalog. It's free and one-time (steps above).
+**Do I need a TMDB key?**
+Yes, a free TMDB key is required to load catalog posters, search results, and title info (see the 4 steps above).
 
-**Will my data be uploaded anywhere?** No. Your watchlist, preferences, and viewing history are stored locally in an on-device SQLite database.
+**Is my library or watch history uploaded anywhere?**
+No. Your watchlist, playback progress, downloads, and preferences remain private on your own computer.
 
-### Documentation and feedback
+**How do I see release notes or report an issue?**
+Open **Help → Documentation** inside KokoMovie anytime (even offline) to read the changelog, or click **Help → Send Feedback…** to submit a bug report or feature request on GitHub. Only an anonymous app tracking ID is attached so KokoMovie can let you know inside the app if your suggestion ships — your watch history and personal data are never sent.
 
-Open **Help → Documentation** to read the changelog inside KokoMovie, including while
-offline. Use **Help → Send Feedback…** to compose a bug report, feature request, or
-improvement. KokoMovie opens GitHub's authenticated issue page for final review and never
-stores a GitHub password or access token.
-
-Feedback carries an anonymous installation-local tracking ID. To notify its author after
-the work is released, a maintainer closes the GitHub issue and posts a final comment in
-this format:
-
-```text
-[DONE] Implemented in v1.4.0 (changelog v1.4.0): Brief user-facing explanation of what changed.
-```
-
-On a later launch or window focus, that installation displays the explanation, changelog
-version, and a link to the completed issue. Only the public issue and its public comments
-are checked; no watch history, API keys, or other local library data are transmitted.
+**Why does Windows or Linux show a security warning when opening the installer?**
+Current Windows and Linux builds are unsigned open-source installers, so your system may show a standard unknown-publisher prompt. Every official release includes a `SHA256SUMS.txt` file so anyone can verify that their download matches the published build.
 
 ---
+
+<a id="for-developers"></a>
 
 <details>
 <summary><h2>For Developers</h2></summary>
 
-KokoMovie is a fully local Electron + React desktop application. All state (watchlists, settings, playback positions) is managed on-device via SQLite. Metadata is fetched directly from TMDB; streams are located by loading third-party embed pages in a sandboxed hidden window and intercepting the video URL.
+Architecture, local setup, build commands, verification gates, and release pipeline for contributors and maintainers.
 
+### Overview & v2.2.0 architecture notes
+
+- **Desktop architecture:** Fully local Electron + React application (`client/src/main/` and `client/src/renderer/`). Watchlists, history, preferences, and TMDB cache live in an on-device SQLite database (`better-sqlite3`). External catalog requests run via validated main-process IPC, and third-party streams are resolved inside a sandboxed extraction `BrowserWindow` (`webSecurity: true`, context isolation, strict CSP).
+- **v2.2.0 startup sequence:** Borderless `4.90s` (`4.908s`) 60fps `yuva420p` VP9 + stereo 48 kHz Opus `intro.webm` (3-note legato orchestral flute progression ending in a 3-tap stereo ping-pong echo + hall IR decay), followed by a `2000ms` minimalist progress bar (`AppLoadingScreen.tsx`, `INTRO_POST_LOADING_MS = 2000`, `INTRO_SAFETY_TIMEOUT_MS = 7600`), click/`Escape`/`Space`/`Enter` skip in both phases, and `prefers-reduced-motion: reduce` support.
+- **Tech stack:** Electron 43 (Chromium 150 · Node 24) · React 19 · Vite 8 · TypeScript · SQLite 3 (`better-sqlite3` v13) · TanStack Query v5 · Zustand v5 · Zod v4 · `react-router-dom` v7 · `hls.js` v1.5 · bundled LGPL FFmpeg 8.1.
+- **Project docs:** [Current State](docs/current-state.md) · [Architecture](docs/architecture.md) · [Changelog](docs/changelog.md) · [Security Model](docs/SECURITY-MODEL.md) · [Security Audit](docs/security-audit.md) · [Testing & Verification](docs/testing.md) · [Privacy](docs/PRIVACY.md).
 
 ### Prerequisites
 
-- Node.js 22+, npm 10+
+- **Node.js 22+** and **npm 10+**
 - A free [TMDB API key](https://www.themoviedb.org/settings/api)
 
 ### Run locally
@@ -186,98 +154,85 @@ npm install
 npm run dev:client
 ```
 
-This starts the main compiler in watch mode and launches the Electron application on your desktop.
-Keep the terminal running and use that KokoMovie window. Opening `http://localhost:5173/`
-in a regular browser only serves the development renderer; playback, local records and
-settings require Electron's preload connection. Without that connection, the page shows
-desktop guidance instead of mounting privileged flows and leaving a blank screen.
+This compiles the main process in watch mode and launches the desktop Electron window. Opening `http://localhost:5173/` directly in a regular browser only serves the renderer without Electron's preload bridge (the page displays desktop guidance instead of mounting privileged IPC flows).
 
 ### Project structure
 
-```
+```text
 KokoMovie/
-└── client/                 # Electron app
-    └── src/
-        ├── main/           # Main process (Node.js): providers, stream-extractor, local SQLite DB, IPC
-        └── renderer/       # React app (Vite): pages, components, local API connectors
+├── client/                 # Electron + React desktop client (workspace)
+│   └── src/
+│       ├── main/           # Node main process: providers, stream-extractor, SQLite, IPC, updater
+│       └── renderer/       # React UI (Vite): pages, components, Zustand stores, locales
+├── docs/                   # Architecture, changelog, security model/audit, testing, screenshots
+└── scripts/                # Production audit policy, GPL/LGPL licence gate, FFmpeg vendor fetcher
 ```
 
 ### Development commands
 
 | Command | Description |
 |---|---|
-| `npm run dev:client` | Start the Electron/Vite client locally |
-| `npm run build` | Build the production bundle |
-| `npm run lint` | Run ESLint |
-| `npm run typecheck` | Typecheck renderer and main process |
-| `npm test` | Run the deterministic Vitest suite |
-| `npm run audit:production` | Production dependency advisory policy |
-| `npm run check:licenses` | Distribution licence gate (`-- --report` for the inventory) |
-| `npm run vendor:ffmpeg` | Fetch + verify the pinned LGPL FFmpeg for this platform |
+| `npm run dev:client` | Start the Vite renderer + Electron main watcher + desktop window |
+| `npm run build` | Build production renderer (`vite build`) and main process (`tsc`) |
+| `npm run lint` | Run ESLint across `.ts` and `.tsx` sources |
+| `npm run typecheck` | Typecheck renderer, Playwright E2E, and main process |
+| `npm test` | Run the deterministic Vitest unit/component test suite |
+| `npm run test:e2e --workspace=client` | Run Playwright real-Electron boundary & UI E2E specs |
+| `npm run audit:production` | Enforce high/critical zero-vulnerability policy on production deps |
+| `npm run check:licenses` | Verify GPL-3.0-or-later compatibility & LGPL FFmpeg provenance (`-- --report` for inventory) |
+| `npm run vendor:ffmpeg` | Download and checksum-verify pinned LGPL-3.0 FFmpeg for this host |
 
 ### Bundled FFmpeg
 
-FFmpeg is not an npm dependency. `npm run vendor:ffmpeg` downloads a checksum-pinned **LGPL-3.0**
-build into `client/vendor/ffmpeg/<platform>-<arch>/` and refuses any binary configured with
-GPL-only components. The `dist:*` scripts run it automatically; run it manually if you want
-torrent remuxing or download finalization while developing with `npm run dev:client`.
+FFmpeg is not installed as an npm package. `npm run vendor:ffmpeg` fetches a checksum-pinned **LGPL-3.0** build into `client/vendor/ffmpeg/<platform>-<arch>/` and rejects any GPL-configured binary. The `dist:*` scripts run it automatically; run it manually before using torrent remuxing or MP4 download finalization during local dev.
 
 ### Building installers
 
+Linux targets are published separately for **x64/amd64** and **ARM64/aarch64** (`uname -m`: `x86_64` → `x64`, `aarch64` → `arm64`):
+
 ```bash
-# Linux host architecture (.AppImage + .deb) → client/release/linux/
+# Linux host architecture (.AppImage + .deb) -> client/release/linux/
 sudo apt install build-essential python3 libsecret-1-dev
 cd client && npm run dist:linux
 
-# Explicit targets (use a native host of the same architecture)
+# Explicit Linux targets (run on a native host of the matching architecture)
 cd client && npm run dist:linux:x64
 cd client && npm run dist:linux:arm64
 
-# Windows (.exe)  →  client/release/windows/   (run on Windows)
+# Windows (.exe) -> client/release/windows/ (run on Windows)
 cd client && npm run dist:win
 
-# macOS (.dmg)  →  client/release/mac/   (run on a Mac; needs Apple signing for notarization)
+# macOS (.dmg) -> client/release/mac/ (run on a Mac; needs Apple signing for notarization)
 cd client && npm run dist:mac
 ```
 
 ### Releasing (auto-update pipeline)
 
-Releases are built by GitHub Actions (`.github/workflows/electron-release.yml`) on any
-`v*` tag. The same workflow can be dispatched manually to validate both Linux architectures without publishing a release. The workflow builds Windows plus native Linux x64 and ARM64 jobs, then publishes the installers, `SHA256SUMS.txt`, **plus the
-`latest.yml` / `latest-linux*.yml` and `.blockmap` files** to a GitHub Release.
+Releases are built by GitHub Actions (`.github/workflows/electron-release.yml`) whenever a `v*` tag is pushed (or dispatched manually to validate Linux x64/ARM64 builds without publishing). The pipeline runs `lint`, `typecheck`, `npm test`, `npm run audit:production`, LGPL FFmpeg vendoring, `npm run check:licenses`, production build, Electron fuse verification, and Electron E2E tests, then publishes installers, `SHA256SUMS.txt`, `latest.yml` / `latest-linux*.yml`, and `.blockmap` files to the GitHub Release.
 
 ```bash
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.2.0
+git push origin v2.2.0
 ```
 
-Auto-update is configured in `client/src/main/updater.ts` and the `publish:` block of
-each `client/electron-builder.*.yml`.
+Auto-update checks are configured in `client/src/main/updater.ts` and the `publish:` block of each `client/electron-builder.*.yml`.
 
-### Tech stack
+### Maintainer feedback notification protocol
 
-**Client:** Electron 43 (Chromium 150 · Node 24) · React 19 · Vite 5 · TypeScript · SQLite 3 (via `better-sqlite3` v13) · TanStack Query v5 · Zustand v5 · hls.js v1.5 · bundled LGPL FFmpeg 8.1
+To notify a user in-app when a feedback issue submitted via **Help → Send Feedback…** ships, close the GitHub issue with a final comment in this format:
+
+```text
+[DONE] Implemented in v2.2.0 (changelog v2.2.0): Brief user-facing explanation of what changed.
+```
+
+KokoMovie only polls the public issue comments tied to that installation's anonymous tracking ID and never transmits watch history, library records, or API keys.
 
 </details>
 
 ---
 
-## Legal Notice
+## Legal Notice & License
 
-KokoMovie does not host, store, or distribute any video content. All streams are located
-by loading third-party embed pages in a sandboxed browser context, at the user's explicit
-request — equivalent to visiting those pages in your own browser. Use of third-party
-streaming sites is subject to their terms of service and the law in your jurisdiction.
-This project is for personal and educational use only.
+KokoMovie does not host, store, or distribute any video content. All streams are located by loading third-party embed pages in a sandboxed context at your explicit request — equivalent to visiting those pages in your own browser. Use of third-party streaming sites is subject to their terms of service and applicable laws in your jurisdiction. For personal and educational use only.
 
-### License
-
-KokoMovie is free software licensed under **GPL-3.0-or-later** — see [`LICENSE`](LICENSE).
-It bundles an unmodified **LGPL-3.0** FFmpeg executable, installed at `resources/ffmpeg/`
-outside the application archive so it can be inspected or replaced; its licence text and full
-provenance ship beside it. Third-party components are inventoried in
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
-
-### Signing and verification limits
-
-Current Windows and Linux artifacts are unsigned. Users may receive operating-system trust warnings, and unsigned artifacts do not provide platform-level publisher identity. Every release must therefore include `SHA256SUMS.txt`; users can verify downloads with `sha256sum -c SHA256SUMS.txt`. macOS remains build-only until Apple signing and notarization are configured and validated.
+KokoMovie is free software licensed under **GPL-3.0-or-later** ([`LICENSE`](LICENSE)). It ships an unmodified **LGPL-3.0** FFmpeg binary at `resources/ffmpeg/` alongside its licence text and provenance. Third-party notices are listed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Every release ships `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`); macOS builds remain manual/build-only until Apple signing and notarization are configured.

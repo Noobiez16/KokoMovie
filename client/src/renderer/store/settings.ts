@@ -11,7 +11,7 @@ interface SettingsState {
 
   setTmdbApiKey: (key: string) => void
   clearTmdbApiKey: () => void
-  setTmdbKeyHydrated: (v: boolean) => void
+  hydrateTmdbApiKey: (key: string | null) => void
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -34,7 +34,7 @@ export const useSettingsStore = create<SettingsState>()(
           window.electronAPI.clearTmdbApiKey(accountId).catch(() => {})
         }
       },
-      setTmdbKeyHydrated: (tmdbKeyHydrated) => set({ tmdbKeyHydrated }),
+      hydrateTmdbApiKey: (key) => set({ tmdbApiKey: key?.trim() ?? '', tmdbKeyHydrated: true }),
     }),
     {
       name: 'km-settings',

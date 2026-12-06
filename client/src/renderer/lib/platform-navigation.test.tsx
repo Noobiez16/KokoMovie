@@ -19,7 +19,23 @@ function setup(path = '/browse', state?: unknown) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[{ pathname: path.split('?')[0], search: path.includes('?') ? '?' + path.split('?')[1] : '', state }]}><AppLayout><Contents /></AppLayout></MemoryRouter></QueryClientProvider>)
 }
 describe('platform navigation', () => {
-  it('cancels the closing timer when reopened before 160ms', () => {
+  it('uses the SVG logo as the only Home link', async () => {
+    setup('/history?tab=list')
+    const home = screen.getByRole('link', { name: 'nav.home' })
+    expect(home.querySelector('img')?.getAttribute('src')).toMatch(/koko-logo-mark\.png/)
+    expect(home.textContent).toBe('')
+    expect(within(screen.getByRole('navigation', { name: 'ui.mainNavigation' })).getAllByRole('link').map(link => link.textContent)).toEqual(['nav.movies', 'nav.series', 'nav.library'])
+    await userEvent.click(home)
+    expect(screen.getByTestId('location').textContent).toBe('/browse')
+    expect(home.getAttribute('aria-current')).toBe('page')
+  })
+  it('moves focus to main content without replacing the desktop route fragment', () => {
+    setup('/movies')
+    expect(fireEvent.click(screen.getByRole('link', { name: 'ui.skipContent' }))).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(screen.getByTestId('location').textContent).toBe('/movies')
+  })
+  it('cancels the closing timer when reopened before 140ms', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const scheduled = vi.spyOn(globalThis, 'setTimeout')
     const cancelled = vi.spyOn(globalThis, 'clearTimeout')
@@ -28,16 +44,16 @@ describe('platform navigation', () => {
     fireEvent.click(toggle)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(container.querySelector('.km-menu-panel')?.getAttribute('data-closing')).toBe('true')
-    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 160)
+    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 140)
     expect(closeCall).toBeGreaterThanOrEqual(0)
     const closeTimer = scheduled.mock.results[closeCall].value
     cancelled.mockClear()
     act(() => vi.advanceTimersByTime(80))
     fireEvent.click(toggle)
     expect(cancelled).toHaveBeenCalledWith(closeTimer)
-    act(() => vi.advanceTimersByTime(160))
+    act(() => vi.advanceTimersByTime(140))
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('link', { name: 'ui.myLibrary' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'nav.library' })).toBeTruthy()
     expect(container.querySelector('.km-menu-panel')?.getAttribute('data-closing')).toBe('false')
   })
   it('clears the closing panel and timer immediately on navigation', () => {
@@ -48,7 +64,7 @@ describe('platform navigation', () => {
     const toggle = screen.getByRole('button', { name: 'ui.libraryMenu' })
     fireEvent.click(toggle)
     fireEvent.keyDown(document, { key: 'Escape' })
-    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 160)
+    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 140)
     expect(closeCall).toBeGreaterThanOrEqual(0)
     const closeTimer = scheduled.mock.results[closeCall].value
     cancelled.mockClear()
@@ -56,7 +72,7 @@ describe('platform navigation', () => {
     expect(screen.getByTestId('location').textContent).toBe('/downloads')
     expect(container.querySelector('.km-menu-panel')).toBeNull()
     expect(cancelled).toHaveBeenCalledWith(closeTimer)
-    act(() => vi.advanceTimersByTime(160))
+    act(() => vi.advanceTimersByTime(140))
     expect(container.querySelector('.km-menu-panel')).toBeNull()
   })
   it('cancels a closing timer on unmount before mounting a new disclosure', () => {
@@ -66,7 +82,7 @@ describe('platform navigation', () => {
     const { unmount } = render(<MemoryRouter><LibraryMenu /></MemoryRouter>)
     fireEvent.click(screen.getByRole('button', { name: 'ui.libraryMenu' }))
     fireEvent.keyDown(document, { key: 'Escape' })
-    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 160)
+    const closeCall = scheduled.mock.calls.findIndex(([, delay]) => delay === 140)
     expect(closeCall).toBeGreaterThanOrEqual(0)
     const closeTimer = scheduled.mock.results[closeCall].value
     cancelled.mockClear()
@@ -75,26 +91,27 @@ describe('platform navigation', () => {
     render(<MemoryRouter><LibraryMenu /></MemoryRouter>)
     const toggle = screen.getByRole('button', { name: 'ui.libraryMenu' })
     fireEvent.click(toggle)
-    act(() => vi.advanceTimersByTime(160))
+    act(() => vi.advanceTimersByTime(140))
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('link', { name: 'ui.myLibrary' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'nav.library' })).toBeTruthy()
   })
   it('reveals one library destination for both list and history deep links', async () => {
-    const user = userEvent.setup(); setup('/history?tab=list')
+    const user = userEvent.setup(); const { container } = setup('/history?tab=list')
     await user.click(screen.getByRole('button', { name: 'ui.libraryMenu' }))
-    for (const [label, href] of [['ui.myLibrary', '/history'], ['catalog.continueWatching', '/continue-watching'], ['nav.downloads', '/downloads'], ['nav.providers', '/providers'], ['nav.settings', '/settings']]) {
-      expect(screen.getByRole('link', { name: label }).getAttribute('href')).toBe(href)
+    const menu = within(container.querySelector<HTMLElement>('.km-menu-panel')!)
+    for (const [label, href] of [['nav.library', '/history'], ['catalog.continueWatching', '/continue-watching'], ['nav.downloads', '/downloads'], ['nav.providers', '/providers'], ['nav.settings', '/settings']]) {
+      expect(menu.getByRole('link', { name: label }).getAttribute('href')).toBe(href)
     }
-    expect(screen.getByRole('link', { name: 'ui.myLibrary' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.queryByRole('link', { name: 'nav.history' })).toBeNull()
+    expect(menu.getByRole('link', { name: 'nav.library' }).getAttribute('aria-current')).toBe('page')
+    expect(menu.queryByRole('link', { name: 'nav.history' })).toBeNull()
   })
   it('returns focus after Escape closes the disclosure', async () => {
-    const user = userEvent.setup(); setup()
+    const user = userEvent.setup(); const { container } = setup()
     const toggle = screen.getByRole('button', { name: 'ui.libraryMenu' })
     await user.click(toggle); await user.tab(); await user.keyboard('{Escape}')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(toggle)
-    expect(screen.queryByRole('link', { name: 'ui.myLibrary' })).toBeNull()
+    expect(container.querySelector('.km-menu-panel')?.getAttribute('aria-hidden')).toBe('true')
   })
   it('closes on outside interaction and navigation', async () => {
     const user = userEvent.setup(); setup()
@@ -121,7 +138,8 @@ describe('platform navigation', () => {
     const navigations = screen.getAllByRole('navigation', { name: 'ui.mainNavigation' })
     expect(navigations).toHaveLength(2)
     for (const navigation of navigations) {
-      for (const label of ['nav.home', 'nav.movies', 'nav.series']) {
+      expect(within(navigation).queryByRole('link', { name: 'nav.home' })).toBeNull()
+      for (const label of ['nav.movies', 'nav.series', 'nav.library']) {
         expect(within(navigation).getByRole('link', { name: label }).getAttribute('aria-current')).toBe(label === activeLabel ? 'page' : null)
       }
     }
@@ -129,7 +147,9 @@ describe('platform navigation', () => {
   it('opens inline search from the shell button without changing the route', async () => {
     const user = userEvent.setup(); setup()
     expect(screen.queryByRole('searchbox')).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'nav.search' }))
+    const search = screen.getByRole('button', { name: 'nav.search' })
+    expect(search.querySelector('kbd')).toBeNull()
+    await user.click(search)
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     expect(screen.getByTestId('location').textContent).toBe('/browse')
     expect(document.activeElement).toBe(screen.getByRole('combobox'))
@@ -149,5 +169,52 @@ describe('platform navigation', () => {
     await user.clear(input); await user.type(input, 'Wall-E & friends{Enter}')
     expect(screen.getByTestId('location').textContent).toBe('/search?q=Wall-E+%26+friends&type=movie')
     expect((input as HTMLInputElement).value).toBe('Wall-E & friends')
+  })
+  it('crossfades the transparent hover video over the static logo on hover and skips it under reduced motion', () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    try {
+      setup('/movies')
+      const home = screen.getByRole('link', { name: 'nav.home' })
+      expect(home.querySelector('video')).toBeNull()
+      fireEvent.mouseEnter(home)
+      const hoverVideo = home.querySelector('video')
+      expect(hoverVideo).not.toBeNull()
+      expect(hoverVideo?.getAttribute('src')).toMatch(/koko-logo-hover\.webm/)
+      expect(hoverVideo?.muted).toBe(true)
+      expect(hoverVideo?.loop).toBe(true)
+      fireEvent.playing(hoverVideo!)
+      expect(home.getAttribute('data-hover-playing')).toBe('true')
+      fireEvent.mouseLeave(home)
+      expect(home.querySelector('video')).toBeNull()
+      expect(home.getAttribute('data-hover-playing')).toBeNull()
+
+      cleanup()
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })) as unknown as typeof window.matchMedia
+      setup('/movies')
+      const reducedHome = screen.getByRole('link', { name: 'nav.home' })
+      fireEvent.mouseEnter(reducedHome)
+      expect(reducedHome.querySelector('video')).toBeNull()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 })

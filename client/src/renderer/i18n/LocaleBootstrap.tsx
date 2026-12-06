@@ -4,7 +4,8 @@ import i18n from './index'
 import { hydrateLocale, type LocaleDependencies } from './locale-controller'
 
 const LOCALIZED_QUERY_ROOTS = new Set([
-  'catalog', 'content', 'search', 'recommendations', 'watchlist', 'history', 'home', 'movies', 'series',
+  'catalog', 'content', 'search', 'recommendations', 'watchlist', 'history', 'home',
+  'movies', 'series', 'movies-home', 'series-home', 'browse-genre', 'movies-genre', 'series-genre',
 ])
 
 export function createBrowserLocaleDependencies(queryClient: QueryClient): LocaleDependencies {
@@ -37,6 +38,6 @@ export function LocaleBootstrap({ queryClient, children }: { queryClient: QueryC
     return () => { active = false }
   }, [queryClient])
 
-  if (!ready) return <div className="min-h-screen bg-km-bg" aria-busy="true" />
+  if (!ready) return <div role="status" aria-busy="true" className="min-h-screen w-full bg-km-bg" />
   return children
 }

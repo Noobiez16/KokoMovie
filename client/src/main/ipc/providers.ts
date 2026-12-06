@@ -5,6 +5,7 @@ import type { ProviderResult } from '../providers/interface.js'
 import { classifySourceQuality, rankProviderResults } from '../providers/source-quality.js'
 import {
   createInitialSourceStatuses,
+  getProgressiveUpgradeWindowMs,
   normalizeSourceDiscoveryMode,
   shouldResolveAutomaticSource,
   updateSourceStatus,
@@ -135,6 +136,7 @@ const {
 } = createAuthenticatedHttpAgents(64)
 const providerCircuits = new ProviderCircuitBreaker()
 const directProviderRequests = new SupersedingRequestRegistry()
+const activeFirstStreamSearches = new Map<number, { searchId?: string; abort: () => void }>()
 const DIRECT_PROVIDER_DEADLINE_MS = 20_000
 
 
@@ -429,9 +431,10 @@ export function streamSegment(
         writeHeadOnce()
         finish(true)
       } else if (!res.headersSent) {
+        done = true
+        cleanupClientLifecycle()
         res.writeHead(502, { 'Access-Control-Allow-Origin': '*' })
         res.end('Upstream returned no data')
-        done = true
       } else {
         finish(false)
       }
@@ -466,7 +469,12 @@ export function streamSegment(
     let settled = false
     const settleOnce = () => { if (settled || done) return; settled = true; settleAttempt() }
     if (redirects > 5) {
-      if (!headWritten && !res.headersSent) { res.writeHead(502); res.end('Too many redirects') } else finish(false)
+      if (!headWritten && !res.headersSent) {
+        done = true
+        cleanupClientLifecycle()
+        res.writeHead(502)
+        res.end('Too many redirects')
+      } else finish(false)
       return
     }
 
@@ -955,48 +963,7 @@ export async function startStreamProxy(): Promise<void> {
           const audioMediaCount = (text.match(/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO/gi) || []).length
           logExtraction(`[Manifest ${response.status}] master=${isMaster} variants=${variantCount} segments=${segmentCount} audioMedia=${audioMediaCount} encKey=${hasEncKey}${keyLine ? ` | ${keyLine.slice(0, 200)}` : ''} | size=${buffer.length}`)
 
-          // Extract all resolutions to check if high resolution is available
-          const resMatches = [...text.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)]
-          let hasHighRes = false
-          for (const match of resMatches) {
-            const w = parseInt(match[1]!, 10)
-            const h = parseInt(match[2]!, 10)
-            if (!isNaN(w) && !isNaN(h)) {
-              if (getStandardHeight(w, h) >= 720) {
-                hasHighRes = true
-                break
-              }
-            }
-          }
-
-          if (hasHighRes) {
-            const lines = text.split(/\r?\n/)
-            const newLines: string[] = []
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i]!
-              if (line.startsWith('#EXT-X-STREAM-INF:')) {
-                const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i)
-                if (resMatch) {
-                  const w = parseInt(resMatch[1]!, 10)
-                  const h = parseInt(resMatch[2]!, 10)
-                  if (!isNaN(w) && !isNaN(h)) {
-                    const stdHeight = getStandardHeight(w, h)
-                    if (stdHeight < 720) {
-                      // Skip this tag, and also find and skip the next line that is the playlist URI
-                      let j = i + 1
-                      while (j < lines.length && (lines[j]!.trim() === '' || lines[j]!.startsWith('#'))) {
-                        j++
-                      }
-                      i = j
-                      continue
-                    }
-                  }
-                }
-              }
-              newLines.push(line)
-            }
-            text = newLines.join('\n')
-          }
+          text = filterAndSortHlsMasterVariants(text)
 
           // Rewrite absolute paths (starting with / but not //)
           const currentProto = urlObj.protocol.replace(':', '')
@@ -1088,6 +1055,83 @@ function toProxyUrl(url: string): string {
   }
 }
 
+export function filterAndSortHlsMasterVariants(text: string): string {
+  const resMatches = [...text.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)]
+  let hasHighRes = false
+  for (const match of resMatches) {
+    const w = parseInt(match[1]!, 10)
+    const h = parseInt(match[2]!, 10)
+    if (!isNaN(w) && !isNaN(h) && getStandardHeight(w, h) >= 720) {
+      hasHighRes = true
+      break
+    }
+  }
+  if (!hasHighRes) return text
+
+  const lines = text.split(/\r?\n/)
+  const nonVariantLines: string[] = []
+  const variants: Array<{ lines: [string, string]; height: number; bandwidth: number; index: number }> = []
+  let firstVariantSlot = -1
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      if (firstVariantSlot === -1) firstVariantSlot = nonVariantLines.length
+      let j = i + 1
+      while (j < lines.length && (lines[j]!.trim() === '' || lines[j]!.startsWith('#'))) {
+        j++
+      }
+
+      const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i)
+      let stdHeight = 0
+      let hasValidRes = false
+      if (resMatch) {
+        const w = parseInt(resMatch[1]!, 10)
+        const h = parseInt(resMatch[2]!, 10)
+        if (!isNaN(w) && !isNaN(h)) {
+          hasValidRes = true
+          stdHeight = getStandardHeight(w, h)
+        }
+      }
+
+      if (hasValidRes && stdHeight < 720) {
+        i = j
+        continue
+      }
+
+      if (j < lines.length) {
+        for (let k = i + 1; k < j; k++) {
+          if (lines[k]!.startsWith('#')) nonVariantLines.push(lines[k]!)
+        }
+        const bwMatch = line.match(/(?:^|[,:\s])BANDWIDTH=(\d+)/i) ?? line.match(/AVERAGE-BANDWIDTH=(\d+)/i)
+        const bandwidth = bwMatch ? parseInt(bwMatch[1]!, 10) : 0
+        variants.push({
+          lines: [line, lines[j]!],
+          height: stdHeight,
+          bandwidth: Number.isFinite(bandwidth) ? bandwidth : 0,
+          index: variants.length,
+        })
+        i = j
+        continue
+      }
+    }
+    nonVariantLines.push(line)
+  }
+
+  variants.sort((a, b) =>
+    b.height - a.height
+    || b.bandwidth - a.bandwidth
+    || a.index - b.index,
+  )
+
+  const insertAt = firstVariantSlot === -1 ? nonVariantLines.length : firstVariantSlot
+  return [
+    ...nonVariantLines.slice(0, insertAt),
+    ...variants.flatMap((v) => v.lines),
+    ...nonVariantLines.slice(insertAt),
+  ].join('\n')
+}
+
 export function getStandardHeight(width: number, height: number): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height <= 0) return 0
   const w = width || 0
@@ -1110,21 +1154,62 @@ const AUDIO_LANG_3TO2: Record<string, string> = {
   ara: 'ar', tur: 'tr', pol: 'pl', nld: 'nl', dut: 'nl', hin: 'hi', swe: 'sv',
 }
 
-function normalizeAudioLang(raw: string): string {
-  const l = (raw || '').toLowerCase().trim().split(/[-_]/)[0] ?? ''
-  return AUDIO_LANG_3TO2[l] ?? l.slice(0, 2)
+const NON_LANGUAGE_AUDIO_LABELS = new Set([
+  'default', 'original', 'main', 'track', 'audio', 'stereo', 'mono',
+  'aac', 'ac3', 'eac3', 'und', 'unknown', 'none', 'commentary',
+])
+
+const AUDIO_NAME_KEYWORDS: Array<[RegExp, string]> = [
+  [/\b(?:spanish|espa[nñ]ol|espanol|latino|latam|castellano)\b/i, 'es'],
+  [/\b(?:english|ingl[eé]s|ingles)\b/i, 'en'],
+  [/\b(?:french|fran[cç]ais|francais|truefrench|vff|vfq)\b/i, 'fr'],
+  [/\b(?:german|deutsch)\b/i, 'de'],
+  [/\b(?:italian|italiano)\b/i, 'it'],
+  [/\b(?:portuguese|portugu[eê]s|portugues|dublado|brazilian)\b/i, 'pt'],
+  [/\b(?:russian)\b/i, 'ru'],
+  [/\b(?:japanese)\b/i, 'ja'],
+  [/\b(?:korean)\b/i, 'ko'],
+  [/\b(?:chinese|mandarin|cantonese)\b/i, 'zh'],
+  [/\b(?:hindi)\b/i, 'hi'],
+  [/\b(?:arabic)\b/i, 'ar'],
+  [/\b(?:turkish)\b/i, 'tr'],
+  [/\b(?:polish)\b/i, 'pl'],
+  [/\b(?:dutch)\b/i, 'nl'],
+  [/\b(?:swedish)\b/i, 'sv'],
+]
+
+function normalizeSingleAudioLabel(raw?: string): string {
+  const trimmed = (raw ?? '').trim().toLowerCase()
+  if (!trimmed || NON_LANGUAGE_AUDIO_LABELS.has(trimmed)) return ''
+  if (/^(?:track|audio|stream|ch|channel)?\s*\d+$/i.test(trimmed)) return ''
+  if (/^[a-z]{2}$/.test(trimmed)) return trimmed
+  if (AUDIO_LANG_3TO2[trimmed]) return AUDIO_LANG_3TO2[trimmed]!
+  if (/^[a-z]{2,3}[-_][a-z0-9]{2,4}$/i.test(trimmed)) {
+    const prefix = trimmed.split(/[-_]/)[0]!
+    if (NON_LANGUAGE_AUDIO_LABELS.has(prefix)) return ''
+    if (prefix.length === 2) return prefix
+    if (AUDIO_LANG_3TO2[prefix]) return AUDIO_LANG_3TO2[prefix]!
+  }
+  for (const [pattern, code] of AUDIO_NAME_KEYWORDS) {
+    if (pattern.test(trimmed)) return code
+  }
+  return ''
+}
+
+export function normalizeAudioLang(raw?: string, nameRaw?: string): string {
+  return normalizeSingleAudioLabel(raw) || normalizeSingleAudioLabel(nameRaw)
 }
 
 // Parse the alternate audio dub languages declared in an HLS master (#EXT-X-MEDIA:TYPE=AUDIO).
 // Returns deduped 2-letter codes in manifest order. Muxed-audio masters (no AUDIO media tags)
 // return [] so the source switcher shows a badge ONLY for genuinely multi-dub sources.
-function parseAudioLangs(masterText: string): string[] {
+export function parseAudioLangs(masterText: string): string[] {
   const langs: string[] = []
   for (const line of masterText.split(/\r?\n/)) {
     if (!/^#EXT-X-MEDIA:/i.test(line) || !/TYPE=AUDIO/i.test(line)) continue
     const langMatch = line.match(/LANGUAGE="([^"]+)"/i)
     const nameMatch = line.match(/NAME="([^"]+)"/i)
-    const code = normalizeAudioLang(langMatch?.[1] ?? nameMatch?.[1] ?? '')
+    const code = normalizeAudioLang(langMatch?.[1], nameMatch?.[1])
     if (code && code.length === 2 && !langs.includes(code)) langs.push(code)
   }
   return langs
@@ -1485,17 +1570,29 @@ export function registerProvidersIpc(): void {
     }
   }))
 
+  // Cancel an active getFirstStream search (and free all extraction slots) for this renderer.
+  ipcMain.handle('providers:cancelSearch', trustedIpcHandler((e, searchIdInput?: unknown) => {
+    const searchId = providerSearchIdSchema.optional().parse(searchIdInput)
+    const active = activeFirstStreamSearches.get(e.sender.id)
+    if (active && (searchId === undefined || active.searchId === searchId)) {
+      active.abort()
+    }
+    return { ok: true }
+  }))
+
   // Try all enabled providers with staggered parallel racing.
   //
-  // Progressive mode resolves immediately only for validated non-CAM 2160p while
-  // providers are pending. Lower or unknown tiers wait for completion or the deadline.
-  // Fast & Progressive resolves once the ranked acceptable choice is ready, then keeps every
-  // bounded worker running in the background. Complete Scan resolves only after every worker
-  // finishes or the hard deadline. Both modes publish live source/status snapshots through the
-  // correlated `providers:streamsCollected` event.
+  // Progressive mode resolves immediately for validated non-CAM 2160p, gives 1080p/1440p a
+  // brief upgrade window (`PROGRESSIVE_1080P_UPGRADE_MS`) for a 4K arrival, and gives 720p an
+  // upgrade window (`PROGRESSIVE_720P_UPGRADE_MS`) before resolving while background workers
+  // keep collecting alternatives. Complete Scan resolves only after every worker finishes or the
+  // hard deadline. Both modes publish live source/status snapshots through `providers:streamsCollected`.
   ipcMain.handle('providers:getFirstStream', trustedIpcHandler(async (e, reqInput: unknown, searchIdInput?: unknown): Promise<(ProviderResult & { allStreams?: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }) | null> => {
     const req = validateStreamRequest(reqInput)
     const searchId = searchIdInput === undefined ? undefined : providerSearchIdSchema.parse(searchIdInput)
+    const rendererId = e.sender.id
+    activeFirstStreamSearches.get(rendererId)?.abort()
+
     logExtraction(`New stream search requested (${req.type})`)
     const validatedRequest = req
     const allEnabled = getEnabledProviders()
@@ -1529,7 +1626,7 @@ export function registerProvidersIpc(): void {
     }
 
     const batchSize = 4
-    const staggerMs = 400
+    const staggerMs = 250
     const timeoutMs = 12000
 
     return new Promise<(ProviderResult & { allStreams?: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }) | null>((resolve) => {
@@ -1537,7 +1634,48 @@ export function registerProvidersIpc(): void {
       let totalStarted = 0
       let callerResolved = false
       let collectionDone = false
+      let upgradeTimer: NodeJS.Timeout | null = null
+      let upgradeDeadline = Infinity
       const timers: NodeJS.Timeout[] = []
+
+      const clearUpgradeTimer = () => {
+        if (upgradeTimer) {
+          clearTimeout(upgradeTimer)
+          upgradeTimer = null
+        }
+      }
+
+      let activeEntry: { searchId?: string; abort: () => void }
+      const onRendererDestroyed = () => {
+        activeEntry.abort()
+      }
+
+      const cleanupSearchRegistration = () => {
+        if (activeFirstStreamSearches.get(rendererId) === activeEntry) {
+          activeFirstStreamSearches.delete(rendererId)
+        }
+        e.sender.removeListener?.('destroyed', onRendererDestroyed)
+      }
+
+      const abortSearch = () => {
+        if (collectionDone && callerResolved) {
+          cleanupSearchRegistration()
+          return
+        }
+        collectionDone = true
+        clearUpgradeTimer()
+        timers.forEach(clearTimeout)
+        controller.abort()
+        cleanupSearchRegistration()
+        if (!callerResolved) {
+          callerResolved = true
+          resolve(null)
+        }
+      }
+
+      activeEntry = { searchId, abort: abortSearch }
+      activeFirstStreamSearches.set(rendererId, activeEntry)
+      e.sender.once?.('destroyed', onRendererDestroyed)
 
       const publishSnapshot = () => {
         if (!searchId) return
@@ -1559,8 +1697,10 @@ export function registerProvidersIpc(): void {
       const finishCollecting = () => {
         if (collectionDone) return
         collectionDone = true
+        clearUpgradeTimer()
         timers.forEach(clearTimeout)
         controller.abort()
+        cleanupSearchRegistration()
         logExtraction(`COLLECTION DONE: ${collectedStreams.length} total streams collected`)
         publishSnapshot()
       }
@@ -1570,6 +1710,7 @@ export function registerProvidersIpc(): void {
       const resolveCaller = () => {
         if (callerResolved || !bestResult) return
         callerResolved = true
+        clearUpgradeTimer()
         logExtraction(`RESOLVING CALLER NOW with ${bestResolution}p (${collectedStreams.length} stream(s) so far) — collecting alternatives in background`)
         resolve({ ...bestResult, allStreams: [...collectedStreams], sourceStatuses: [...sourceStatuses] })
       }
@@ -1584,9 +1725,12 @@ export function registerProvidersIpc(): void {
               resolveCaller()
             } else {
               logExtraction('SEARCH FINISHED: No streams found from any of the enabled providers.')
+              callerResolved = true
               collectionDone = true
+              clearUpgradeTimer()
               timers.forEach(clearTimeout)
               controller.abort()
+              cleanupSearchRegistration()
               publishSnapshot()
               resolve(null)
             }
@@ -1609,6 +1753,7 @@ export function registerProvidersIpc(): void {
           }
 
           const resolves = await checkDomainResolves(embedUrl)
+          if (signal.aborted) return
           if (!resolves) {
             providerCircuits.recordFailure(provider.id)
             logExtraction(`Provider ${provider.name} skipped: host ${new URL(embedUrl).hostname} did not resolve.`)
@@ -1658,7 +1803,7 @@ export function registerProvidersIpc(): void {
 
             // Always collect this stream for the source switcher
             collectedStreams.push(currentResult)
-            const ranked = rankProviderResults(collectedStreams)
+            const ranked = rankProviderResults(collectedStreams, validatedRequest.audioLang)
             collectedStreams.splice(0, collectedStreams.length, ...ranked)
             bestResult = collectedStreams[0] ?? null
             bestResolution = bestResult?.streams[0]?.qualityInfo?.resolution ?? 0
@@ -1666,8 +1811,23 @@ export function registerProvidersIpc(): void {
             setProviderStatus({ providerId: provider.id, providerName: provider.name, state: 'available', qualityInfo })
 
             const bestQuality = bestResult?.streams[0]?.qualityInfo
-            if (!callerResolved && bestQuality && shouldResolveAutomaticSource(discoveryMode, bestQuality, sourceStatuses)) {
-              resolveCaller()
+            if (!callerResolved && bestQuality) {
+              if (shouldResolveAutomaticSource(discoveryMode, bestQuality, sourceStatuses)) {
+                resolveCaller()
+              } else {
+                const upgradeWindowMs = getProgressiveUpgradeWindowMs(discoveryMode, bestQuality, sourceStatuses)
+                if (upgradeWindowMs !== null) {
+                  const targetDeadline = Date.now() + upgradeWindowMs
+                  if (targetDeadline < upgradeDeadline) {
+                    clearUpgradeTimer()
+                    upgradeDeadline = targetDeadline
+                    upgradeTimer = setTimeout(() => {
+                      if (!callerResolved && bestResult) resolveCaller()
+                    }, upgradeWindowMs)
+                    timers.push(upgradeTimer)
+                  }
+                }
+              }
             }
           } else {
             if (!signal.aborted) setProviderStatus({ providerId: provider.id, providerName: provider.name, state: 'unavailable', error: 'No stream found' })
@@ -1704,6 +1864,7 @@ export function registerProvidersIpc(): void {
           if (bestResult) {
             resolveCaller()
           } else {
+            callerResolved = true
             resolve(null)
           }
         }

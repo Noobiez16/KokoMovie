@@ -13,9 +13,9 @@ export const audioLanguageSchema = z.string().regex(/^[a-z]{2,3}(?:-[A-Z]{2})?$/
 export const magnetUriSchema = z.string().trim().min(1).max(16_384)
   .regex(/^magnet:\?xt=urn:btih:(?:[a-fA-F\d]{40}|[A-Z2-7]{32})(?:&|$)/)
 
-const untrustedStreamHeadersSchema = z.record(z.string().max(8_192)).superRefine((headers, context) => {
+const untrustedStreamHeadersSchema = z.record(z.string(), z.string().max(8_192)).superRefine((headers, context) => {
   if (Object.keys(headers).length > 32) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Too many stream headers' })
+    context.addIssue({ code: 'custom', message: 'Too many stream headers' })
   }
   for (const name of Object.keys(headers)) {
     const lower = name.toLowerCase()
@@ -24,7 +24,7 @@ const untrustedStreamHeadersSchema = z.record(z.string().max(8_192)).superRefine
       /(?:authorization|cookie|credential|proxy-|token|api[_-]?key|secret|signature)/i.test(lower) ||
       ['connection', 'content-length', 'host', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade'].includes(lower)
     ) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: `Stream header is not allowed: ${name}` })
+      context.addIssue({ code: 'custom', message: `Stream header is not allowed: ${name}` })
     }
   }
 })
@@ -47,10 +47,10 @@ export const streamRequestSchema = z.object({
   audioLang: audioLanguageSchema.optional(),
 }).strict().superRefine((request, context) => {
   if (!request.imdbId && !request.tmdbId) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'An IMDB or TMDB ID is required' })
+    context.addIssue({ code: 'custom', message: 'An IMDB or TMDB ID is required' })
   }
   if (request.type === 'tv' && (!request.season || !request.episode)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'TV requests require season and episode' })
+    context.addIssue({ code: 'custom', message: 'TV requests require season and episode' })
   }
 })
 

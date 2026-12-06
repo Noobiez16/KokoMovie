@@ -22,7 +22,6 @@ interface AuthState {
 
   setAccount: (account: AccountInfo | null) => void
   setActiveProfile: (profile: Profile | null) => void
-  logout: () => void
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -37,10 +36,6 @@ export const useAuthStore = create<AuthState>()(
 
       setActiveProfile: (activeProfile) =>
         set({ activeProfile }),
-
-      // No real sessions in the local build; "logout" just resets to the local identity.
-      logout: () =>
-        set({ account: LOCAL_ACCOUNT, activeProfile: LOCAL_PROFILE, isAuthenticated: true }),
     }),
     {
       name: 'km-auth',

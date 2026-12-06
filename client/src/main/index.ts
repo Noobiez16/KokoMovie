@@ -1,4 +1,5 @@
-import { app, BrowserWindow, session, shell, protocol, nativeImage } from 'electron'
+import { app, BrowserWindow, ipcMain, session, shell, protocol, nativeImage } from 'electron'
+import * as http from 'http'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { setupCertPinning } from './cert-pinning'
@@ -53,6 +54,7 @@ const DIST = join(__dirname, '../dist')
 const RENDERER_ENTRY_URL = isDev ? RENDERER_URL : pathToFileURL(join(DIST, 'index.html')).toString()
 
 let mainWindow: BrowserWindow | null = null
+let devIpcServer: http.Server | null = null
 
 function createWindow() {
   const iconPath = app.isPackaged
@@ -106,8 +108,16 @@ function createWindow() {
 
   // Show immediately on renderer load failure so the user isn't left with
   // an invisible process in the task manager
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, _url, isMainFrame) => {
     console.error(`[window] Renderer failed to load: ${code} ${desc}`)
+    if (isDev) {
+      if (isMainFrame !== false && code !== -3) {
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(RENDERER_URL)
+        }, 600)
+      }
+      return
+    }
     clearTimeout(showFallback)
     showWindow()
   })
@@ -270,6 +280,79 @@ app.whenReady().then(async () => {
   // This proxies HLS requests through Node.js to bypass CORS enforcement
   await startStreamProxy()
 
+  if (isDev) {
+    const devHandlers = new Map<string, (...args: any[]) => any>()
+    const origHandle = ipcMain.handle.bind(ipcMain)
+    ipcMain.handle = ((channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => any) => {
+      devHandlers.set(channel, listener)
+      return origHandle(channel, listener)
+    }) as typeof ipcMain.handle
+
+    devIpcServer = http.createServer((req, res) => {
+      const remote = req.socket.remoteAddress
+      const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
+      if (!isLoopback) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Forbidden' }))
+        return
+      }
+      if (req.method !== 'POST' || req.url !== '/__km_dev_ipc') {
+        res.writeHead(404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Not found' }))
+        return
+      }
+      const chunks: Buffer[] = []
+      let totalBytes = 0
+      let oversized = false
+      req.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length
+        if (totalBytes > 1024 * 1024) {
+          oversized = true
+          res.writeHead(413, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'Payload too large' }))
+          req.destroy()
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => {
+        if (oversized) return
+        void (async () => {
+          try {
+            if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents.mainFrame?.url?.startsWith(RENDERER_URL)) {
+              res.writeHead(503, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Main window unavailable' }))
+              return
+            }
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { channel?: unknown; args?: unknown[] }
+            const channel = typeof parsed.channel === 'string' ? parsed.channel : ''
+            const args = Array.isArray(parsed.args) ? parsed.args : []
+            const handler = devHandlers.get(channel)
+            if (!handler) {
+              res.writeHead(404, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: `Unknown IPC channel: ${channel}` }))
+              return
+            }
+            const syntheticEvent = {
+              sender: mainWindow.webContents,
+              senderFrame: mainWindow.webContents.mainFrame,
+            } as unknown as Electron.IpcMainInvokeEvent
+            const result = await handler(syntheticEvent, ...args)
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true, result }))
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
+          }
+        })()
+      })
+    })
+    devIpcServer.on('error', (err) => {
+      console.warn(`[dev-ipc] Bridge server error: ${err.message}`)
+    })
+    devIpcServer.listen(5174, '127.0.0.1')
+  }
+
   purgeExpiredDownloads()
   createWindow()
   installApplicationMenu()
@@ -308,6 +391,11 @@ app.on('before-quit', (event) => {
     shutdownComplete = true
     app.quit()
   })()
+})
+
+app.on('will-quit', () => {
+  try { devIpcServer?.close() } catch { /* ignore */ }
+  devIpcServer = null
 })
 
 app.on('window-all-closed', () => {

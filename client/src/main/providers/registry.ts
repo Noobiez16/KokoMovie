@@ -22,26 +22,25 @@ import { vixsrcProvider } from './vixsrc.js'
 import { indraProvider } from './indra.js'
 
 const ALL_PROVIDERS: Provider[] = [
+  // Top 8 fast/high-res providers fill Batch 0 & 1 (all 8 concurrent extraction slots) per DN-005;
+  // VixSrc is in Batch 0 so multi-audio HLS extraction starts at t = 0ms.
   vidBingeProvider,
   vidsrcProvider,
-  vidsrcSuProvider,
-  vidsrcPmProvider,
-  vidsrcInProvider,
-  vidlinkProvider,
-  // VixSrc carries multi-audio HLS masters → real dub tracks surface in the player's Audio
-  // menu when a title has them. Placed mid-pack (proven enough, but not displacing the
-  // top-tier racers) per DN-005's reliability ordering.
   vixsrcProvider,
+  vidsrcSuProvider,
+  vidlinkProvider,
   vidsrcccProvider,
-  multiembedProvider,
+  moviesApiProvider,
   vidsrcProProvider,
-  vidsrcRipProvider,
   autoEmbedProvider,
+  vidsrcInProvider,
+  vidsrcRipProvider,
+  vidsrcPmProvider,
+  multiembedProvider,
   superEmbedProvider,
   vidsrcMeProvider,
   twoEmbedProvider,
   smashyStreamProvider,
-  moviesApiProvider,
   embedSuProvider,
   // Experimental multi-audio source (off by default — see indra.ts / DN-017).
   indraProvider,

@@ -64,6 +64,9 @@ export function updateSourceStatus(
   return rankSourceStatuses(statuses.map((status) => status.providerId === next.providerId ? next : status))
 }
 
+export const PROGRESSIVE_1080P_UPGRADE_MS = 2200
+export const PROGRESSIVE_720P_UPGRADE_MS = 8500
+
 export function shouldResolveAutomaticSource(
   mode: SourceDiscoveryMode,
   quality: StreamQuality,
@@ -76,4 +79,23 @@ export function shouldResolveAutomaticSource(
     && quality.resolution >= 2160
     && quality.releaseType !== 'cam'
     && quality.releaseType !== 'telesync'
+}
+
+export function getProgressiveUpgradeWindowMs(
+  mode: SourceDiscoveryMode,
+  quality: StreamQuality,
+  statuses: ProviderSourceStatus[],
+): number | null {
+  if (
+    mode === 'complete'
+    || !quality.mediaValidated
+    || quality.releaseType === 'cam'
+    || quality.releaseType === 'telesync'
+  ) {
+    return null
+  }
+  if (shouldResolveAutomaticSource(mode, quality, statuses)) return 0
+  if (quality.resolution >= 1080) return PROGRESSIVE_1080P_UPGRADE_MS
+  if (quality.resolution >= 720) return PROGRESSIVE_720P_UPGRADE_MS
+  return null
 }

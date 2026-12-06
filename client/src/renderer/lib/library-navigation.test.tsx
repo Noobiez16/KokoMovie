@@ -8,7 +8,10 @@ import { HistoryPage } from '../pages/History'
 import { ContinueWatchingPage } from '../pages/ContinueWatching'
 import { playbackApi } from '../api/playback'
 vi.mock('../components/layout/AppLayout', () => ({ AppLayout: ({ children }: any) => children }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }))
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}))
 vi.mock('../api/user', () => ({ userApi: { getHistory: vi.fn().mockResolvedValue({ data: [] }), getWatchlist: vi.fn().mockResolvedValue({ data: [{ contentId: 'saved', title: 'Saved movie', addedAt: '2026-01-01' }] }) } }))
 vi.mock('../api/playback', () => ({ playbackApi: { getContinueWatching: vi.fn(), removeFromContinueWatching: vi.fn() } }))
 const item = { contentId: 'series-1', title: 'Resume series', episodeId: 's2e3', positionSeconds: 321, durationSeconds: 1000, contentEpisodeId: 'series-1:s2e3', updatedAt: '2026-01-01', type: 'series', s3Thumbnail: null, backdropUrl: null, releaseYear: 2026 }

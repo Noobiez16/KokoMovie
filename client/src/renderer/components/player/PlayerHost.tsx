@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react'
+import { Component, useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -17,6 +17,25 @@ import { decodeTmdbEpisodeId } from '../../lib/tmdb'
 // plays — so startup stays light for users who are just browsing.
 const VideoPlayer = lazy(() => import('./VideoPlayer').then((m) => ({ default: m.VideoPlayer })))
 
+type PlayerBoundaryProps = { children: ReactNode; fallback: ReactNode; sessionId: string }
+type PlayerBoundaryState = { failed: boolean; sessionId: string }
+
+class PlayerErrorBoundary extends Component<PlayerBoundaryProps, PlayerBoundaryState> {
+  state = { failed: false, sessionId: this.props.sessionId }
+
+  static getDerivedStateFromProps({ sessionId }: PlayerBoundaryProps, state: PlayerBoundaryState) {
+    return sessionId === state.sessionId ? null : { failed: false, sessionId }
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
+
 // Picture-in-Picture box geometry. 16:9, user-resizable, anchored to the bottom-right
 // corner so it stays put when the window grows to fullscreen (instead of drifting centre).
 const PIP_DEFAULT_W = 360
@@ -27,6 +46,13 @@ const pipHeight = (w: number) => Math.round(w * PIP_ASPECT)
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
 type SourceSnapshot = { allStreams: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }
+type NextEpisodeSearch = {
+  launchToken: number
+  contentId: string
+  episodeId?: string
+  searchId: string
+  controller: AbortController
+}
 
 function applySourceSnapshot(current: PlaybackRequest, snapshot: SourceSnapshot): void {
   const patch: Partial<PlaybackRequest> = {}
@@ -53,16 +79,18 @@ function applySourceSnapshot(current: PlaybackRequest, snapshot: SourceSnapshot)
  * next-episode extraction) driven entirely by the `usePlayerStore` request.
  */
 export function PlayerHost() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const rawLang = (i18n?.language || '').toLowerCase().split(/[-_]/)[0] ?? ''
+  const audioLang = /^[a-z]{2,3}$/.test(rawLang) ? rawLang : undefined
   const navigate = useNavigate()
   const { activeProfile } = useAuthStore()
   const profileId = activeProfile?.id ?? LOCAL_PROFILE_ID
 
   const request = usePlayerStore((s) => s.request)
   const pendingSourceSnapshotsRef = useRef<Map<string, SourceSnapshot>>(new Map())
+  const nextEpisodeSearchRef = useRef<NextEpisodeSearch | null>(null)
   const mode = usePlayerStore((s) => s.mode)
   const launchToken = usePlayerStore((s) => s.launchToken)
-  const patchRequest = usePlayerStore((s) => s.patchRequest)
   const stop = usePlayerStore((s) => s.stop)
   const enterPip = usePlayerStore((s) => s.enterPip)
   const exitPip = usePlayerStore((s) => s.exitPip)
@@ -211,6 +239,7 @@ export function PlayerHost() {
       imdbId, tmdbId,
       type: sortedContent.type === 'series' ? 'tv' : 'movie',
       title: sortedContent.title,
+      ...(audioLang ? { audioLang } : {}),
       ...(season !== undefined && ep ? { season, episode: ep.episodeNumber } : {}),
     }
 
@@ -232,28 +261,35 @@ export function PlayerHost() {
   // an episode change, or a new stream URL (next-episode / source switch via patchRequest).
   useEffect(() => {
     if (!sortedContent || !request) return
+    let cancelled = false
     setSessionError(null)
     // Clear first so a stale video never shows for a new request. For the synchronous
     // (direct/synthetic) paths React batches this with the set below — no blank flash.
     setSession(null)
 
     if (request.offlineId) {
-      downloadsApi.getManifest(request.offlineId)
+      const offlineId = request.offlineId
+      downloadsApi.getManifest(offlineId)
         .then((res) => {
+          if (cancelled) return
           setOfflineSubtitles(res?.subtitles ?? [])
           if (!res) { setSessionError(t('player.offlineNotFound')); return }
           if (res.manifestContent.startsWith('direct:')) {
-            setSession({ sessionId: request.offlineId!, manifestUrl: res.manifestContent.substring(7), drmKeyId: res.drmKeyId, expiresIn: 14400 })
+            setOfflineManifestUrl(null)
+            setSession({ sessionId: offlineId, manifestUrl: res.manifestContent.substring(7), drmKeyId: res.drmKeyId, expiresIn: 14400 })
           } else {
             const url = URL.createObjectURL(new Blob([res.manifestContent], { type: 'application/x-mpegURL' }))
             setOfflineManifestUrl(url)
-            setSession({ sessionId: request.offlineId!, manifestUrl: url, drmKeyId: res.drmKeyId, expiresIn: 14400 })
+            setSession({ sessionId: offlineId, manifestUrl: url, drmKeyId: res.drmKeyId, expiresIn: 14400 })
           }
         })
-        .catch((err: Error) => setSessionError(err.message ?? t('player.offlineLoadFailed')))
-      return
+        .catch((err: Error) => {
+          if (!cancelled) setSessionError(err.message ?? t('player.offlineLoadFailed'))
+        })
+      return () => { cancelled = true }
     }
 
+    setOfflineManifestUrl(null)
     setOfflineSubtitles([])
 
     if (request.streamUrl) {
@@ -266,16 +302,44 @@ export function PlayerHost() {
     const durationSeconds = targetEpisode?.durationMins ? targetEpisode.durationMins * 60 : (sortedContent.durationMins ?? 90) * 60
 
     playbackApi.createSession({ contentId: sortedContent.id, episodeId, s3HlsKey, drmKeyId: sortedContent.drmKeyId ?? undefined, durationSeconds }, profileId)
-      .then((res) => setSession(res.data))
-      .catch((err: Error) => setSessionError(err.message ?? t('player.sessionFailed')))
+      .then((res) => {
+        if (!cancelled) setSession(res.data)
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setSessionError(err.message ?? t('player.sessionFailed'))
+      })
+    return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedContent?.id, episodeId, request?.streamUrl, request?.offlineId, launchToken, profileId])
+
+  const cancelNextEpisodeSearch = useCallback(() => {
+    const pending = nextEpisodeSearchRef.current
+    if (!pending) return
+    nextEpisodeSearchRef.current = null
+    pending.controller.abort()
+    void providersApi.cancelSearch(pending.searchId).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const unsubscribe = usePlayerStore.subscribe((state) => {
+      const pending = nextEpisodeSearchRef.current
+      if (!pending) return
+      if (state.launchToken === pending.launchToken && state.request?.contentId === pending.contentId && state.request?.episodeId === pending.episodeId) return
+      cancelNextEpisodeSearch()
+      setNextEpisodeLoading(false)
+    })
+    return () => {
+      unsubscribe()
+      cancelNextEpisodeSearch()
+    }
+  }, [cancelNextEpisodeSearch])
 
   // Advance to the next episode by extracting a fresh stream and patching the request in
   // place. Because the host stays mounted, this re-runs the session effect and plays the
   // next episode without any navigation (works identically in fullscreen and PiP).
   const handleNextEpisode = useCallback(async (ep: Episode) => {
-    if (!sortedContent) return
+    const state = usePlayerStore.getState()
+    if (!sortedContent || !contentId || state.launchToken !== launchToken || state.request?.contentId !== contentId || state.request.episodeId !== episodeId) return
     let seasonNumber: number | undefined
     for (const s of sortedContent.seasons) if (s.episodes.some((e) => e.id === ep.id)) { seasonNumber = s.seasonNumber; break }
 
@@ -284,21 +348,38 @@ export function PlayerHost() {
       tmdbId: sortedContent.tmdbId ?? undefined,
       type: sortedContent.type === 'series' ? 'tv' : 'movie',
       title: sortedContent.title,
+      ...(audioLang ? { audioLang } : {}),
       ...(seasonNumber !== undefined ? { season: seasonNumber, episode: ep.episodeNumber } : {}),
     }
 
+    cancelNextEpisodeSearch()
+    const search: NextEpisodeSearch = {
+      launchToken, contentId, episodeId, searchId: crypto.randomUUID(), controller: new AbortController(),
+    }
+    nextEpisodeSearchRef.current = search
     setNextEpisodeLoading(true)
     setSessionError(null)
-    const searchId = crypto.randomUUID()
+    let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       const result = await Promise.race([
-        providersApi.getFirstStream(req, searchId),
-        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 50000)),
+        providersApi.getFirstStream(req, search.searchId),
+        new Promise<null>((resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('timeout')), 50000)
+          search.controller.signal.addEventListener('abort', () => {
+            clearTimeout(timeout)
+            resolve(null)
+          }, { once: true })
+        }),
       ])
+      if (nextEpisodeSearchRef.current !== search) return
       if (result && result.streams.length > 0) {
         const releaseType = result.streams[0]!.qualityInfo?.releaseType
         if ((releaseType === 'cam' || releaseType === 'telesync') && !window.confirm(t('player.camWarning'))) return
-        patchRequest({
+        if (nextEpisodeSearchRef.current !== search) return
+        // Transfer ownership before publishing the episode. Progressive mirrors still arrive by searchId.
+        nextEpisodeSearchRef.current = null
+        setNextEpisodeLoading(false)
+        usePlayerStore.getState().patchRequest({
           episodeId: ep.id,
           streamUrl: result.streams[0]!.url,
           streamHeaders: result.streams[0]!.headers,
@@ -307,17 +388,21 @@ export function PlayerHost() {
           sourceStatuses: result.sourceStatuses || [],
           resumeAtSeconds: 0,
           offlineId: undefined,
-          searchId,
+          searchId: search.searchId,
         })
       } else {
         setSessionError(t('player.nextEpisodeNoStream'))
       }
     } catch {
-      setSessionError(t('player.nextEpisodeLoadFailed'))
+      if (nextEpisodeSearchRef.current === search) setSessionError(t('player.nextEpisodeLoadFailed'))
     } finally {
-      setNextEpisodeLoading(false)
+      clearTimeout(timeout)
+      if (nextEpisodeSearchRef.current === search) {
+        cancelNextEpisodeSearch()
+        setNextEpisodeLoading(false)
+      }
     }
-  }, [sortedContent, patchRequest, t])
+  }, [sortedContent, launchToken, contentId, episodeId, t, audioLang, cancelNextEpisodeSearch])
 
   const handleClose = useCallback(() => {
     const wasFull = mode === 'full'
@@ -363,11 +448,13 @@ export function PlayerHost() {
     dragRef.current = null
     window.removeEventListener('pointermove', onDragMove)
     window.removeEventListener('pointerup', onDragUp)
+    window.removeEventListener('pointercancel', onDragUp)
   }, [onDragMove])
   const onDragStart = useCallback((e: React.PointerEvent) => {
     dragRef.current = { startX: e.clientX, startY: e.clientY, right: offsetRef.current.right, bottom: offsetRef.current.bottom }
     window.addEventListener('pointermove', onDragMove)
     window.addEventListener('pointerup', onDragUp)
+    window.addEventListener('pointercancel', onDragUp)
   }, [onDragMove, onDragUp])
 
   // Resize: top-left grip. Because the box is anchored bottom-right, dragging the grip
@@ -385,13 +472,26 @@ export function PlayerHost() {
     resizeRef.current = null
     window.removeEventListener('pointermove', onResizeMove)
     window.removeEventListener('pointerup', onResizeUp)
+    window.removeEventListener('pointercancel', onResizeUp)
   }, [onResizeMove])
   const onResizeStart = useCallback((e: React.PointerEvent) => {
     e.stopPropagation() // don't let the grip start a drag
     resizeRef.current = { startX: e.clientX, w: sizeRef.current.w }
     window.addEventListener('pointermove', onResizeMove)
     window.addEventListener('pointerup', onResizeUp)
+    window.addEventListener('pointercancel', onResizeUp)
   }, [onResizeMove, onResizeUp])
+
+  useEffect(() => {
+    if (mode !== 'pip') {
+      onDragUp()
+      onResizeUp()
+    }
+    return () => {
+      onDragUp()
+      onResizeUp()
+    }
+  }, [mode, onDragUp, onResizeUp])
 
   // Keep the PiP box fully on-screen (and not larger than the viewport) when the window
   // is resized — including when the app toggles native fullscreen.
@@ -433,6 +533,17 @@ export function PlayerHost() {
       </div>
     </div>
   )
+  const playerLoadError = (
+    <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black text-center px-4">
+      <div>
+        <p role="alert" className="text-white/80 text-sm mb-3">{t('player.moduleLoadFailed')}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <button type="button" onClick={() => window.location.reload()} className="km-btn-primary">{t('player.reloadApp')}</button>
+          <button type="button" onClick={handleClose} className="km-button-secondary">{t('common.back')}</button>
+        </div>
+      </div>
+    </div>
+  )
 
   return (
     <div className={wrapperClass} style={wrapperStyle}>
@@ -448,28 +559,30 @@ export function PlayerHost() {
       ) : showLoading ? (
         spinner
       ) : session && sortedContent ? (
-        <Suspense fallback={spinner}>
-          <VideoPlayer
-            key="km-active-player"
-            embedded={isPip}
-            content={sortedContent}
-            episode={currentEpisode}
-            session={session}
-            streamHeaders={request.streamHeaders}
-            initialProviderId={request.providerId}
-            allStreams={request.allStreams ?? []}
-            sourceStatuses={request.sourceStatuses ?? []}
-            profileId={profileId}
-            resumeAtSeconds={request.resumeAtSeconds}
-            defaultSubtitleLanguage={preferencesData?.data.subtitleDefault}
-            offlineSubtitles={offlineSubtitles}
-            onClose={handleClose}
-            onPip={handlePip}
-            onNextEpisode={handleNextEpisode}
-            nextEpisode={nextEpisode}
-            autoplayNextEpisode={preferencesData?.data.autoplay ?? true}
-          />
-        </Suspense>
+        <PlayerErrorBoundary fallback={playerLoadError} sessionId={session.sessionId}>
+          <Suspense fallback={spinner}>
+            <VideoPlayer
+              key="km-active-player"
+              embedded={isPip}
+              content={sortedContent}
+              episode={currentEpisode}
+              session={session}
+              streamHeaders={request.streamHeaders}
+              initialProviderId={request.providerId}
+              allStreams={request.allStreams ?? []}
+              sourceStatuses={request.sourceStatuses ?? []}
+              profileId={profileId}
+              resumeAtSeconds={request.resumeAtSeconds}
+              defaultSubtitleLanguage={preferencesData?.data.subtitleDefault}
+              offlineSubtitles={offlineSubtitles}
+              onClose={handleClose}
+              onPip={handlePip}
+              onNextEpisode={handleNextEpisode}
+              nextEpisode={nextEpisode}
+              autoplayNextEpisode={preferencesData?.data.autoplay ?? true}
+            />
+          </Suspense>
+        </PlayerErrorBoundary>
       ) : null}
 
       {/* Click anywhere in the PiP body to return to fullscreen. This sits ABOVE the video

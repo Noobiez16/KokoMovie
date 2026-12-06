@@ -177,7 +177,7 @@ export function probeTorrentAudio(
   spawnProbe: () => import('child_process').ChildProcess,
   retain: (cancel: () => void) => () => void,
   normalizeTag: (tag: string) => string,
-  timeoutMs = 15_000,
+  timeoutMs = 6_000,
 ): Promise<TorrentAudioTrack[]> {
   return new Promise((resolveProbe) => {
     let input: any = null
@@ -198,19 +198,38 @@ export function probeTorrentAudio(
     }
     const timer = setTimeout(() => finish([]), timeoutMs)
     try {
-      const limit = 8 * 1024 * 1024
+      const limit = 2 * 1024 * 1024
       input = file.createReadStream({ start: 0, end: Math.min((file.length ?? limit) - 1, limit - 1) })
       child = spawnProbe()
       child.once('close', () => {
         closed = true
         release?.()
         if (settled) { resolveProbe(tracks); return }
-        const result: TorrentAudioTrack[] = []
-        const pattern = /Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\(([A-Za-z]{2,3})\))?: Audio:/g
+        const parsed: Array<TorrentAudioTrack & { commentary: boolean; isDefault: boolean }> = []
+        const pattern = /Stream #\d+:(\d+)(?:\[[^\]]*\])?(?:\(([^)]+)\))?: Audio:([^\r\n]*)/g
         for (let match = pattern.exec(output); match; match = pattern.exec(output)) {
-          result.push({ streamIndex: Number(match[1]), lang: normalizeTag(match[2] ?? '') })
+          const matchEnd = match.index + match[0].length
+          const nextStreamOffset = output.slice(matchEnd).search(/Stream #\d+:\d+/)
+          const block = nextStreamOffset === -1
+            ? output.slice(match.index)
+            : output.slice(match.index, matchEnd + nextStreamOffset)
+
+          let lang = normalizeTag(match[2] ?? '')
+          if (!lang) {
+            for (const titleMatch of block.matchAll(/title\s*:\s*([^\r\n]+)/gi)) {
+              const candidate = normalizeTag(titleMatch[1] ?? '')
+              if (candidate) { lang = candidate; break }
+            }
+          }
+          if (!lang) {
+            lang = normalizeTag(match[3] ?? '')
+          }
+          const commentary = /\b(commentary|comentarios|narration|visually impaired|sdh)\b/i.test(block)
+          const isDefault = /\(default\)/i.test(match[0])
+          parsed.push({ streamIndex: Number(match[1]), lang, commentary, isDefault })
         }
-        finish(result)
+        parsed.sort((a, b) => Number(a.commentary) - Number(b.commentary) || Number(b.isDefault) - Number(a.isDefault))
+        finish(parsed.map(({ streamIndex, lang }) => ({ streamIndex, lang })))
       })
       child.on('error', () => finish([]))
       release = retain(() => finish([]))

@@ -1,6 +1,6 @@
 {
   "name": "kokomovie-client",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "description": "KokoMovie desktop streaming client — Windows, macOS, Linux x64 and Linux ARM64",
   "author": {
     "name": "KokoMovie Inc.",
@@ -34,7 +34,6 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.56.0",
-    "@tanstack/react-query-devtools": "^5.56.0",
     "@types/discord-rpc": "^4.0.11",
     "better-sqlite3": "^13.0.2",
     "discord-rpc": "^4.0.1",
@@ -46,9 +45,9 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-i18next": "^17.0.11",
-    "react-router-dom": "7.18.2",
-    "webtorrent": "3.0.21",
-    "zod": "^3.25.76",
+    "react-router-dom": "7.18.7",
+    "webtorrent": "^3.0.21",
+    "zod": "^4.6.7",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

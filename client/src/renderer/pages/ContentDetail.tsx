@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useParams, Navigate, useNavigate, useLocation } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { LOCAL_PROFILE } from '../lib/local-identity'
 import { useSettingsStore } from '../store/settings'
-import { catalogApi, type Episode, type Season } from '../api/catalog'
-import { userApi } from '../api/user'
+import { catalogApi, type CastMember, type Episode, type Season } from '../api/catalog'
+import { useWatchlistItem } from '../hooks/useWatchlistItem'
 import { recommendationApi } from '../api/recommendation'
 import { downloadsApi } from '../api/downloads'
 import { providersApi, torrentApi } from '../api/providers'
@@ -15,12 +15,76 @@ import { ContentRow } from '../components/catalog/ContentRow'
 import { ResponsiveArtwork } from '../components/catalog/ResponsiveArtwork'
 import { SeasonTabs } from '../components/catalog/SeasonTabs'
 import { EpisodeCard } from '../components/catalog/EpisodeCard'
+import { Button } from '../components/ui/Button'
 import type { ContentSummary } from '../api/catalog'
 import { sanitizeMediaUrl } from '../lib/media-url'
 import { downloadErrorTranslationKey } from '../lib/download-error-policy'
 import { decodeTmdbEpisodeId } from '../lib/tmdb'
+import { DESKTOP_PLAYBACK_UNAVAILABLE } from '../../shared/dev-playback'
+import '../styles/content-detail.css'
 
 const sanitizeUrl = sanitizeMediaUrl
+
+/** Rejects with a timeout error if an async IPC call stalls, always clearing its timer on settle. */
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/** Strips query parameters, credentials, and fragments so capability/token params never appear in logs. */
+function redactStreamUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 100)
+  } catch {
+    return rawUrl.split(/[?#]/, 1)[0]!.slice(0, 100)
+  }
+}
+
+function getCastInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0][0].toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+function CastCard({ member }: { member: CastMember }) {
+  const [failed, setFailed] = useState(false)
+  const photo = !failed ? sanitizeUrl(member.photoUrl) : ''
+  return (
+    <div className="km-cast-card">
+      <div className="km-cast-avatar w-[88px] h-[88px] rounded-full">
+        {photo ? (
+          <img
+            src={photo}
+            alt={member.name}
+            loading="lazy"
+            className="w-full h-full rounded-full object-cover object-top"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <span className="km-cast-avatar-fallback" aria-hidden="true">
+            {getCastInitials(member.name)}
+          </span>
+        )}
+      </div>
+      <span className="km-cast-name" title={member.name}>{member.name}</span>
+      {member.role && (
+        <span className="km-cast-role" title={member.role}>{member.role}</span>
+      )}
+    </div>
+  )
+}
+
 type DownloadTorrentOption = { id: string; name: string; magnet: string; language: string }
 
 const DOWNLOAD_LANGUAGE_NAMES: Record<string, string> = { en: 'English', es: 'Spanish', fr: 'French', ru: 'Russian' }
@@ -50,7 +114,9 @@ async function getDownloadSubtitles(
 
 
 export function ContentDetailPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const rawLang = (i18n?.language || '').toLowerCase().split(/[-_]/)[0] ?? ''
+  const audioLang = /^[a-z]{2,3}$/.test(rawLang) ? rawLang : undefined
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -64,6 +130,7 @@ export function ContentDetailPage() {
     resumeAtSeconds?: number
     error?: string
     isDownload?: boolean
+    desktopUnavailable?: boolean
   }>({ loading: false })
 
   const cancelAutoStreamRef = useRef<(() => void) | null>(null)
@@ -115,7 +182,7 @@ export function ContentDetailPage() {
     : [], [content?.seasons])
   const selectedSeasonNumber = baseSortedSeasons[selectedSeason]?.seasonNumber
   const selectedSeasonNeedsEpisodes = baseSortedSeasons[selectedSeason]?.episodes.length === 0
-  const { data: selectedSeasonData, isFetching: isSeasonLoading } = useQuery({
+  const { data: selectedSeasonData, isFetching: isSeasonLoading, isError: isSeasonError, refetch: retrySeason } = useQuery({
     queryKey: ['season', id, selectedSeasonNumber],
     queryFn: () => catalogApi.getSeason(id!, selectedSeasonNumber!),
     enabled: content?.type === 'series' && !!id && selectedSeasonNumber !== undefined && selectedSeasonNeedsEpisodes,
@@ -135,15 +202,7 @@ export function ContentDetailPage() {
     })
   }
 
-  const { data: watchlistData } = useQuery({
-    queryKey: ['watchlist-check', id, profileId],
-    queryFn: () => {
-      if (!id || !profileId) throw new Error('Missing parameters')
-      return userApi.checkWatchlist(id, profileId)
-    },
-    staleTime: 30 * 1000,
-    enabled: !!profileId && !!id,
-  })
+  const { watchlist, mutation: watchlistMutation, inWatchlist, isCurrentMutation: isCurrentWatchlistMutation } = useWatchlistItem(id, profileId)
 
   const { data: similarData } = useQuery({
     queryKey: ['similar', id, profileId],
@@ -165,60 +224,6 @@ export function ContentDetailPage() {
     },
     staleTime: 30 * 1000,
     enabled: !!profileId,
-  })
-
-  const inWatchlist = watchlistData?.data?.inWatchlist ?? false
-
-  const addMutation = useMutation({
-    mutationFn: () => {
-      if (!id || !profileId) throw new Error('Missing parameters')
-      return userApi.addToWatchlist(id, content?.type ?? 'movie', profileId)
-    },
-    onMutate: async () => {
-      await qc.cancelQueries({ queryKey: ['watchlist-check', id, profileId] })
-      const previousWatchlistCheck = qc.getQueryData(['watchlist-check', id, profileId])
-      qc.setQueryData(['watchlist-check', id, profileId], {
-        success: true,
-        data: { inWatchlist: true }
-      })
-      return { previousWatchlistCheck }
-    },
-    onError: (err, _variables, context) => {
-      console.error('Failed to add to watchlist:', err)
-      if (context?.previousWatchlistCheck) {
-        qc.setQueryData(['watchlist-check', id, profileId], context.previousWatchlistCheck)
-      }
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['watchlist-check', id, profileId] })
-      qc.invalidateQueries({ queryKey: ['watchlist', profileId] })
-    },
-  })
-
-  const removeMutation = useMutation({
-    mutationFn: () => {
-      if (!id || !profileId) throw new Error('Missing parameters')
-      return userApi.removeFromWatchlist(id, profileId)
-    },
-    onMutate: async () => {
-      await qc.cancelQueries({ queryKey: ['watchlist-check', id, profileId] })
-      const previousWatchlistCheck = qc.getQueryData(['watchlist-check', id, profileId])
-      qc.setQueryData(['watchlist-check', id, profileId], {
-        success: true,
-        data: { inWatchlist: false }
-      })
-      return { previousWatchlistCheck }
-    },
-    onError: (err, _variables, context) => {
-      console.error('Failed to remove from watchlist:', err)
-      if (context?.previousWatchlistCheck) {
-        qc.setQueryData(['watchlist-check', id, profileId], context.previousWatchlistCheck)
-      }
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['watchlist-check', id, profileId] })
-      qc.invalidateQueries({ queryKey: ['watchlist', profileId] })
-    },
   })
 
   const [downloading, setDownloading] = useState(false)
@@ -377,9 +382,11 @@ export function ContentDetailPage() {
       isDownload: true,
     })
 
+    const searchId = providerId === 'best' ? crypto.randomUUID() : undefined
     let cancelled = false
     cancelAutoStreamRef.current = () => {
       cancelled = true
+      if (searchId) providersApi.cancelSearch?.(searchId)?.catch(() => {})
     }
 
     const req: StreamRequest = {
@@ -387,6 +394,7 @@ export function ContentDetailPage() {
       tmdbId: c.tmdbId ?? undefined,
       type: c.type === 'series' ? 'tv' : 'movie',
       title: c.title,
+      ...(audioLang ? { audioLang } : {}),
     }
 
     if (episode && c.type === 'series') {
@@ -408,22 +416,22 @@ export function ContentDetailPage() {
     try {
       const torrent = downloadTorrents.find((option) => option.id === providerId)
       if (torrent) {
-        const resolved = await Promise.race([
+        const resolved = await raceWithTimeout(
           torrentApi.resolve(torrent.magnet, torrent.language),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Timed out connecting to torrent peers")), 65000)),
-        ])
+          65000,
+          'Timed out connecting to torrent peers',
+        )
         if (cancelled) return null
         if (resolved.error || !resolved.url) throw new Error(resolved.error || "Torrent did not return a playable stream")
         setAutoStreamState({ loading: false })
         return { url: resolved.url }
       }
 
-      const result = await Promise.race([
-        providerId === 'best' ? providersApi.getFirstStream(req) : providersApi.getStream(providerId, req),
-        new Promise<null>((_, reject) =>
-          setTimeout(() => reject(new Error('Timed out searching for a stream')), 50000)
-        ),
-      ])
+      const result = await raceWithTimeout(
+        providerId === 'best' ? providersApi.getFirstStream(req, searchId) : providersApi.getStream(providerId, req),
+        50000,
+        'Timed out searching for a stream',
+      )
       if (cancelled) return null
 
       if (result && result.streams.length > 0) {
@@ -593,9 +601,14 @@ export function ContentDetailPage() {
 
     setAutoStreamState({ loading: true, episode, seasonNumber, resumeAtSeconds, error: undefined })
 
+    // Correlate this search with its background source-collection event so the
+    // late-arriving mirrors are merged into THIS playback only.
+    const searchId = crypto.randomUUID()
+
     let cancelled = false
     cancelAutoStreamRef.current = () => {
       cancelled = true
+      providersApi.cancelSearch?.(searchId)?.catch(() => {})
     }
 
     const req: StreamRequest = {
@@ -603,6 +616,7 @@ export function ContentDetailPage() {
       tmdbId: c.tmdbId ?? undefined,
       type: c.type === 'series' ? 'tv' : 'movie',
       title: c.title,
+      ...(audioLang ? { audioLang } : {}),
     }
 
     if (episode && c.type === 'series') {
@@ -629,19 +643,14 @@ export function ContentDetailPage() {
       ` | IMDB=${req.imdbId ?? 'none'} TMDB=${req.tmdbId ?? 'none'}`
     )
 
-    // Correlate this search with its background source-collection event so the
-    // late-arriving mirrors are merged into THIS playback only.
-    const searchId = crypto.randomUUID()
-
     try {
       // Defense-in-depth: the main process already hard-caps the provider race, but
       // guard the IPC round-trip too so the loading overlay can never hang forever.
-      const result = await Promise.race([
+      const result = await raceWithTimeout(
         providersApi.getFirstStream(req, searchId),
-        new Promise<null>((_, reject) =>
-          setTimeout(() => reject(new Error('Timed out searching for a stream')), 50000)
-        ),
-      ])
+        50000,
+        'Timed out searching for a stream',
+      )
       if (cancelled || !mountedRef.current) return
 
       if (result && result.streams.length > 0) {
@@ -657,7 +666,7 @@ export function ContentDetailPage() {
         console.log(
           `[Stream] Source: ${result.providerName} (${result.providerId}) · ` +
           (req.type === 'tv' ? `S${req.season}E${req.episode}` : 'Movie') +
-          ` · ${result.streams[0]!.url.slice(0, 100)}…`
+          ` · ${redactStreamUrlForLog(result.streams[0]!.url)}…`
         )
         if (result.allStreams) {
           console.log(`[Stream] ${result.allStreams.length} alternative source(s) collected for switching`)
@@ -680,17 +689,19 @@ export function ContentDetailPage() {
           episode,
           seasonNumber,
           resumeAtSeconds,
-          error: 'No working stream found. The content may be unavailable or all providers are down.',
+          error: t('player.noWorkingStreamDescription'),
         })
       }
     } catch (err) {
       if (cancelled || !mountedRef.current) return
+      const desktopUnavailable = err instanceof Error && 'code' in err && err.code === DESKTOP_PLAYBACK_UNAVAILABLE
       setAutoStreamState({
         loading: false,
         episode,
         seasonNumber,
         resumeAtSeconds,
-        error: `Automatic search failed: ${String(err)}`,
+        desktopUnavailable,
+        error: desktopUnavailable ? t('player.desktopPlaybackDescription') : t('player.automaticSearchFailed', { error: String(err) }),
       })
     }
   }
@@ -770,15 +781,16 @@ export function ContentDetailPage() {
         </button>
 
         <div className="km-hero-copy km-detail-copy km-catalog-gutter">
-          <h1 className="km-hero-title font-bold tracking-tight text-white mb-4">{content.title}</h1>
+          <h1 className="km-hero-title km-detail-title">{content.title}</h1>
 
-          <div className="flex flex-wrap items-center gap-3 mb-5 text-sm text-white/75">
+          <div className="km-detail-metadata">
+            <span>{content.type === 'movie' ? t('common.movie') : t('common.series')}</span>
             {content.releaseYear && <span>{content.releaseYear}</span>}
             {content.imdbScore && (
-              <span className="text-yellow-400 font-medium">★ {parseFloat(content.imdbScore).toFixed(1)}</span>
+              <span className="text-[var(--km-amber)]">★ {parseFloat(content.imdbScore).toFixed(1)}</span>
             )}
             {content.rating && (
-              <span className="border border-white/40 px-1.5 py-0.5 rounded">{content.rating}</span>
+              <span className="km-detail-rating">{content.rating}</span>
             )}
             {content.type === 'movie' && content.durationMins && (
               <span>{Math.floor(content.durationMins / 60)}h {content.durationMins % 60}m</span>
@@ -789,9 +801,9 @@ export function ContentDetailPage() {
           </div>
 
           {content.genres.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-4">
+            <div className="km-detail-genres">
               {content.genres.map((g) => (
-                <span key={g.id} className="bg-white/10 text-white/70 text-xs px-2 py-0.5 rounded-full">
+                <span key={g.id}>
                   {g.name}
                 </span>
               ))}
@@ -801,16 +813,6 @@ export function ContentDetailPage() {
           {content.description && <p className="km-detail-synopsis">{content.description}</p>}
           {/* Action Buttons */}
           <div className="km-detail-actions">
-            <button
-              onClick={() => handleAutoStream(
-                content.type === 'series' ? sortedEpisodes[0] : undefined,
-                content.type === 'series' ? season?.seasonNumber : undefined,
-              )}
-              className="flex items-center gap-2 bg-white text-black font-semibold px-6 py-3 rounded-full hover:bg-white/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-km-accent focus-visible:ring-offset-2 focus-visible:ring-offset-km-bg"
-            >
-              <span>▶</span> {t('detail.watchNow')}
-            </button>
-
             {/* Keep Watching — only shown when there is saved progress (5–95% watched) */}
             {resumeItem && (
               <button
@@ -821,7 +823,7 @@ export function ContentDetailPage() {
                     handleAutoStreamRef.current(undefined, undefined, resumeItem.positionSeconds)
                   }
                 }}
-                className="flex items-center gap-2 bg-km-accent text-white font-semibold px-6 py-3 rounded-full hover:bg-km-accent-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="km-btn-hero km-detail-action"
               >
                 <span>▶</span>
                 <span>
@@ -833,15 +835,25 @@ export function ContentDetailPage() {
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={() => handleAutoStream(
+                content.type === 'series' ? sortedEpisodes[0] : undefined,
+                content.type === 'series' ? season?.seasonNumber : undefined,
+              )}
+              disabled={content.type === 'series' && sortedEpisodes.length === 0}
+              className={`${resumeItem ? 'km-button-secondary' : 'km-btn-hero'} km-detail-action`}
+            >
+              <span aria-hidden="true">▶</span> {t('detail.watchNow')}
+            </button>
 
             <button
-              onClick={() => inWatchlist ? removeMutation.mutate() : addMutation.mutate()}
-              disabled={addMutation.isPending || removeMutation.isPending}
-              className={`flex items-center gap-2 font-semibold px-5 py-3 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-km-accent disabled:opacity-50 ${
-                inWatchlist
-                  ? 'bg-white/20 border-white/40 text-white hover:bg-white/30'
-                  : 'bg-transparent border-white/40 text-white hover:bg-white/10'
-              }`}
+              type="button"
+              onClick={() => watchlistMutation.mutate({ contentId: content.id, type: content.type, add: !inWatchlist })}
+              disabled={!watchlist.data || (isCurrentWatchlistMutation && watchlistMutation.isPending)}
+              aria-label={inWatchlist ? t('detail.removeFromList') : t('detail.addToList')}
+              aria-pressed={inWatchlist}
+              className="km-button-secondary km-detail-action"
             >
               {inWatchlist ? `✓ ${t('detail.inMyList')}` : `+ ${t('history.myList')}`}
             </button>
@@ -855,10 +867,10 @@ export function ContentDetailPage() {
                   aria-label={t('detail.options')}
                   aria-haspopup="menu"
                   aria-expanded={showActionsDropdown}
-                  className="flex items-center justify-center w-12 h-12 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-km-accent bg-white/[0.03] hover:bg-white/10 border border-white/20 text-white transition-all duration-200 active:scale-95"
+                  className="km-button-secondary km-detail-action km-detail-action-options"
                   title={t('detail.options')}
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5 text-white/70 hover:text-white transition-colors">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
                     <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
                   </svg>
                 </button>
@@ -869,7 +881,7 @@ export function ContentDetailPage() {
                       className="fixed inset-0 z-10" 
                       onClick={() => setShowActionsDropdown(false)}
                     />
-                    <div role="menu" className="absolute left-0 mt-2 w-48 rounded bg-km-surface-2/95 backdrop-blur-md border border-white/10 shadow-2xl z-20 overflow-hidden py-1">
+                    <div role="menu" className="km-surface-glass km-dropdown-enter origin-top-left absolute left-0 mt-2 w-48 rounded-xl border-0 bg-[#120d24]/95 backdrop-blur-xl shadow-2xl z-20 overflow-hidden py-1">
                       {content.type === 'movie' ? (
                         <button
                           type="button"
@@ -903,42 +915,62 @@ export function ContentDetailPage() {
               </div>
             )}
           </div>
-
+          {isCurrentWatchlistMutation && watchlistMutation.isError && <p role="alert" className="mt-3 text-sm text-red-200">{t('detail.watchlistSaveError')}</p>}
+          {watchlist.isError && !watchlist.data && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p role="alert" className="text-sm text-red-200">{t('history.watchlistLoadError')}</p>
+              <Button variant="secondary" size="sm" type="button" disabled={watchlist.isFetching} onClick={() => void watchlist.refetch()}>{t('common.retry')}</Button>
+            </div>
+          )}
         </div>
       </section>
       <div className="km-detail-sections km-catalog-gutter">
         {content.type === 'series' && sortedSeasons.length > 0 && (
           <section className="km-detail-episodes" aria-label={t('detail.episodes')}>
-            <h3 className="text-white font-semibold mb-3">{t('detail.episodes')}</h3>
+            <h2 className="km-detail-heading">{t('detail.episodes')}</h2>
             <SeasonTabs seasons={sortedSeasons} selectedIndex={selectedSeason} onSelect={selectedIndex => {
               setSelectedSeason(selectedIndex)
               prefetchSeason(selectedIndex - 1)
               prefetchSeason(selectedIndex + 1)
             }} />
             <div key={`${content.id}-${season?.seasonNumber}-${sortedEpisodes.length ? 'ready' : 'loading'}`} id={`season-panel-${content.id}-${season?.id}`} role="tabpanel" aria-label={t('detail.season', { number: season?.seasonNumber })} className={'km-episode-grid' + (sortedEpisodes.length ? ' km-data-enter' : '')} data-ready={sortedEpisodes.length > 0} data-season-number={season?.seasonNumber} aria-busy={isSeasonLoading && sortedEpisodes.length === 0}>
-              {isSeasonLoading && sortedEpisodes.length === 0 && <div className="km-episode-loading" role="status" aria-label={t('common.loading')}><div className="w-6 h-6 border-2 border-white/20 border-t-km-accent rounded-full animate-spin" /></div>}
-              {sortedEpisodes.map(ep => <EpisodeCard key={ep.id} episode={ep}
-                onPlay={() => handleAutoStream(ep, season?.seasonNumber)}
-                onDownload={() => openDownloadPicker({ kind: 'episode', episode: ep, seasonNumber: season?.seasonNumber })}
-                downloadState={episodeDownloadDoneMap[ep.id] ? 'queued' : episodeDownloadingMap[ep.id] ? 'pending' : 'idle'}
-                progressPercent={resumeItem?.episodeId === ep.id && resumeItem.durationSeconds > 0 ? resumeItem.positionSeconds / resumeItem.durationSeconds * 100 : undefined}
-              />)}
+              {isSeasonLoading && sortedEpisodes.length === 0 && <div className="km-episode-loading" role="status" aria-label={t('common.loading')}><div className="w-6 h-6 border-2 border-white/20 border-t-km-accent rounded-full animate-spin motion-reduce:animate-none" /></div>}
+              {!isSeasonLoading && sortedEpisodes.length === 0 && (
+                <div className="col-span-full flex flex-wrap items-center gap-3 rounded-xl bg-white/[0.04] px-5 py-6 text-sm">
+                  {isSeasonError ? <>
+                    <p role="alert" className="text-red-200">{t('detail.episodesLoadError')}</p>
+                    <Button variant="secondary" size="sm" type="button" onClick={() => void retrySeason()}>{t('common.retry')}</Button>
+                  </> : <p role="status" className="text-white/75">{t('detail.noEpisodes')}</p>}
+                </div>
+              )}
+              {sortedEpisodes.map(ep => {
+                const progress = resumeItem?.episodeId === ep.id ? resumeItem : undefined
+                return <EpisodeCard key={ep.id} episode={ep}
+                  onPlay={() => handleAutoStream(ep, season?.seasonNumber, progress?.positionSeconds)}
+                  onDownload={() => openDownloadPicker({ kind: 'episode', episode: ep, seasonNumber: season?.seasonNumber })}
+                  downloadState={episodeDownloadDoneMap[ep.id] ? 'queued' : episodeDownloadingMap[ep.id] ? 'pending' : 'idle'}
+                  progressPercent={progress && progress.durationSeconds > 0 ? progress.positionSeconds / progress.durationSeconds * 100 : undefined}
+                />
+              })}
             </div>
+          </section>
+        )}
+        {content.type === 'series' && sortedSeasons.length === 0 && (
+          <section className="km-detail-episodes">
+            <h2 className="km-detail-heading">{t('detail.episodes')}</h2>
+            <p className="rounded-xl bg-white/[0.04] px-5 py-6 text-sm text-white/75">{t('detail.noEpisodes')}</p>
           </section>
         )}
 
           {content.cast.length > 0 && (
-            <div className="mb-8">
-              <h3 className="text-white/40 text-xs uppercase tracking-widest mb-3">{t('detail.cast')}</h3>
-              <div className="flex flex-wrap gap-x-6 gap-y-2">
-                {content.cast.slice(0, 10).map((c) => (
-                  <div key={c.id} className="text-sm">
-                    <span className="text-white">{c.name}</span>
-                    {c.role && <span className="text-white/40"> {t('detail.asRole', { role: c.role })}</span>}
-                  </div>
+            <section className="km-detail-cast">
+              <h2 className="km-detail-heading">{t('detail.cast')}</h2>
+              <div className="km-cast-strip km-scrollbar-none">
+                {content.cast.slice(0, 14).map((c) => (
+                  <CastCard key={c.id} member={c} />
                 ))}
               </div>
-            </div>
+            </section>
           )}
 
       </div>
@@ -952,7 +984,6 @@ export function ContentDetailPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md">
           <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#120d24] p-5 shadow-2xl">
             <h2 className="text-white text-lg font-semibold mb-1">{t('detail.chooseDownloadSource')}</h2>
-            <p className="text-white/45 text-xs mb-4">{t('detail.bestStreamDescription')}</p>
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {[{ id: "best", name: "Best Stream · 1080p Auto", enabled: true }, ...downloadProviders].map((provider) => (
                 <button
@@ -992,7 +1023,7 @@ export function ContentDetailPage() {
                 </button>
               ))}
             </div>
-            <button onClick={() => setDownloadPicker(null)} className="mt-4 w-full rounded-xl border border-white/10 py-2 text-xs font-semibold text-white/55 hover:text-white hover:bg-white/5 transition-colors">{t('common.cancel')}</button>
+            <button onClick={() => setDownloadPicker(null)} className="km-button-secondary mt-4 w-full rounded-xl border-0 py-2 text-xs font-semibold">{t('common.cancel')}</button>
           </div>
         </div>
       )}
@@ -1015,7 +1046,7 @@ export function ContentDetailPage() {
                     cancelAutoStreamRef.current?.()
                     setAutoStreamState({ loading: false })
                   }}
-                  className="px-6 py-2 rounded-full border border-white/20 text-white/70 hover:text-white hover:bg-white/10 text-xs transition-colors"
+                  className="km-button-secondary rounded-full border-0 px-6 py-2 text-xs"
                 >
                   {t('player.cancelSearch')}
                 </button>
@@ -1026,8 +1057,8 @@ export function ContentDetailPage() {
                   !
                 </div>
                 
-                <h2 className="text-white font-semibold text-xl mb-3">{t('player.noStream')}</h2>
-                <p className="text-white/60 text-sm mb-6 leading-relaxed">
+                <h2 className="text-white font-semibold text-xl mb-3">{t(autoStreamState.desktopUnavailable ? 'player.desktopPlaybackRequired' : 'player.noStream')}</h2>
+                <p role="alert" className="text-white/60 text-sm mb-6 leading-relaxed">
                   {autoStreamState.error}
                 </p>
                 
@@ -1047,13 +1078,13 @@ export function ContentDetailPage() {
                         handleAutoStream(autoStreamState.episode, autoStreamState.seasonNumber, autoStreamState.resumeAtSeconds)
                       }
                     }}
-                    className="px-6 py-2 rounded-full bg-white text-black font-semibold hover:bg-white/90 text-xs transition-colors"
+                    className="km-btn-hero rounded-full px-6 py-2 text-xs"
                   >
                     {t('player.retrySearch')}
                   </button>
                   <button
                     onClick={() => setAutoStreamState({ loading: false })}
-                    className="px-6 py-2 rounded-full border border-white/20 text-white/70 hover:text-white hover:bg-white/10 text-xs transition-colors"
+                    className="km-button-secondary rounded-full border-0 px-6 py-2 text-xs"
                   >
                     {t('common.close')}
                   </button>

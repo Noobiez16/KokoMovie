@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest'
 
 describe('keyboard and menu accessibility boundaries', () => {
   const history = readFileSync(resolve(process.cwd(), 'src/renderer/pages/History.tsx'), 'utf8')
+  const floatingNotchTabBar = readFileSync(resolve(process.cwd(), 'src/renderer/components/ui/FloatingNotchTabBar.tsx'), 'utf8')
   const detail = readFileSync(resolve(process.cwd(), 'src/renderer/pages/ContentDetail.tsx'), 'utf8')
 
   it('exposes tab state and native history/watchlist actions', () => {
-    expect(history).toContain('aria-pressed={activeTab === tab}')
+    expect(history).toContain('<FloatingNotchTabBar')
+    expect(history).toContain('activeId={activeTab}')
+    expect(history).toContain('semantics="buttons"')
+    expect(floatingNotchTabBar).toContain('aria-pressed={isTabList ? undefined : isActive}')
     expect(history).toContain('aria-label={item.contentTitle}')
     expect(history).toContain("aria-label={item.title || t('history.unknownTitle')}")
   })

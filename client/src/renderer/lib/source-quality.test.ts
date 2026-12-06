@@ -133,4 +133,67 @@ describe('provider quality ranking', () => {
     expect(selectAutomaticFallback([camFirst, standardLater], null, new Set(['standard-later']))?.providerId)
       .toBe('cam-first')
   })
+
+  it('prefers streams carrying preferredAudioLang on equal resolution ties', () => {
+    const quality1080Standard = classifySourceQuality({
+      url: 'https://cdn.example/web-dl/master.m3u8', resolution: 1080, mediaValidated: true,
+    })
+    const quality1080Unknown = classifySourceQuality({
+      url: 'https://cdn.example/master.m3u8', resolution: 1080, mediaValidated: true,
+    })
+    const quality2160Standard = classifySourceQuality({
+      url: 'https://cdn.example/web-dl/4k.m3u8', resolution: 2160, mediaValidated: true,
+    })
+
+    const english1080: ProviderResult = {
+      providerId: 'en-1080',
+      providerName: 'English 1080',
+      streams: [{ url: 'https://cdn.example/en.m3u8', quality: '1080p', qualityInfo: quality1080Standard, audioLangs: ['en'] }],
+    }
+    const spanish1080: ProviderResult = {
+      providerId: 'es-1080',
+      providerName: 'Spanish 1080',
+      streams: [{ url: 'https://cdn.example/es.m3u8', quality: '1080p', qualityInfo: quality1080Unknown, audioLangs: ['spa', 'en'] }],
+    }
+    const french1080: ProviderResult = {
+      providerId: 'fr-1080',
+      providerName: 'French 1080',
+      streams: [{ url: 'https://cdn.example/fr.m3u8', quality: '1080p', qualityInfo: quality1080Unknown, audioLangs: ['fr-FR'] }],
+    }
+    const english2160: ProviderResult = {
+      providerId: 'en-2160',
+      providerName: 'English 4K',
+      streams: [{ url: 'https://cdn.example/4k.m3u8', quality: '4K', qualityInfo: quality2160Standard, audioLangs: ['en'] }],
+    }
+
+    expect(rankProviderResults([english1080, spanish1080], 'es-ES').map((item) => item.providerId))
+      .toEqual(['es-1080', 'en-1080'])
+    expect(rankProviderResults([english1080, french1080], 'fra').map((item) => item.providerId))
+      .toEqual(['fr-1080', 'en-1080'])
+    expect(rankProviderResults([english1080, spanish1080, english2160], 'es').map((item) => item.providerId))
+      .toEqual(['en-2160', 'es-1080', 'en-1080'])
+    expect(rankProviderResults([english1080, spanish1080]).map((item) => item.providerId))
+      .toEqual(['en-1080', 'es-1080'])
+  })
+
+  it('prefers multi-audio streams on equal resolution, preferredAudio, and releaseRank ties', () => {
+    const quality1080 = classifySourceQuality({
+      url: 'https://cdn.example/web-dl/master.m3u8', resolution: 1080, mediaValidated: true,
+    })
+    const singleAudio: ProviderResult = {
+      providerId: 'single',
+      providerName: 'Single',
+      streams: [{ url: 'https://cdn.example/single.m3u8', quality: '1080p', qualityInfo: quality1080, audioLangs: ['en'] }],
+    }
+    const multiAudio: ProviderResult = {
+      providerId: 'multi',
+      providerName: 'Multi',
+      streams: [{ url: 'https://cdn.example/multi.m3u8', quality: '1080p', qualityInfo: quality1080, audioLangs: ['en', 'es'] }],
+    }
+
+    expect(rankProviderResults([singleAudio, multiAudio]).map((item) => item.providerId))
+      .toEqual(['multi', 'single'])
+    expect(rankProviderResults([singleAudio, multiAudio], 'en').map((item) => item.providerId))
+      .toEqual(['multi', 'single'])
+  })
 })

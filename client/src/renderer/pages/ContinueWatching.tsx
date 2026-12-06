@@ -32,7 +32,7 @@ export function ContinueWatchingPage() {
   })
   const explore = <button className="km-button-secondary" onClick={() => navigate('/browse')}>{t('ui.exploreLibrary')}</button>
   return <AppLayout><div className="km-page">
-    <PageHeader title={t('ui.continueWatching')} description={t('ui.continueWatchingDescription')} />
+    <PageHeader title={t('ui.continueWatching')} />
     {query.isLoading && <p role="status" className="py-12 text-white/60">{t('ui.loadingLibrary')}</p>}
     {query.isError && <EmptyState title={t('history.loadError')} action={<button className="km-button-secondary" onClick={() => query.refetch()}>{t('common.retry')}</button>} />}
     {remove.isError && <p role="alert" className="mb-4 text-red-300">{t('ui.removeFailed')}</p>}
@@ -44,12 +44,12 @@ export function ContinueWatchingPage() {
           ? `${t('detail.season', { number: episode.season })} · ${t('detail.episode', { number: episode.episode })}`
           : item.type === 'series' ? t('common.series') : null
         const percent = item.durationSeconds > 0 ? Math.min(100, Math.round(item.positionSeconds / item.durationSeconds * 100)) : 0
-        return <article key={item.contentEpisodeId} className="overflow-hidden rounded-2xl border border-white/10 bg-km-surface">
-          <button type="button" aria-label={item.title} className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-km-accent" onClick={() => navigate(`/content/${item.contentId}`, { state: { resumePosition: item.positionSeconds, ...(item.episodeId ? { resumeEpisodeId: item.episodeId } : {}) } })}>
-            {item.backdropUrl || item.s3Thumbnail ? <img src={item.backdropUrl || item.s3Thumbnail!} alt="" className="aspect-video w-full object-cover" /> : <div className="aspect-video bg-white/5" />}
-            <div className="p-4"><h2 className="font-semibold text-white">{item.title}</h2><p className="mt-1 text-sm text-white/60">{item.releaseYear} {episodeLabel && `· ${episodeLabel}`}</p><div className="my-3 h-1 rounded-full bg-white/10"><div className="h-full rounded-full bg-km-accent" style={{ width: `${percent}%` }} /></div><p className="text-xs text-white/60">{t('history.inProgress', { percent })} · {t('history.continue')}</p></div>
+        return <article key={item.contentEpisodeId} className="bg-transparent border-0 rounded-xl hover:bg-white/[0.03] p-2 transition-colors duration-200 motion-reduce:transition-none group">
+          <button type="button" aria-label={item.title} className="block w-full text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400" onClick={() => navigate(`/content/${item.contentId}`, { state: { resumePosition: item.positionSeconds, ...(item.episodeId ? { resumeEpisodeId: item.episodeId } : {}) } })}>
+            {item.backdropUrl || item.s3Thumbnail ? <img src={item.backdropUrl || item.s3Thumbnail!} alt="" className="aspect-video w-full rounded-xl object-cover" /> : <div className="aspect-video rounded-xl bg-white/5" />}
+            <div className="px-1 pt-3 pb-2"><h2 className="font-semibold text-white group-hover:text-violet-200 transition-colors duration-200 motion-reduce:transition-none">{item.title}</h2><p className="mt-1 text-sm text-white/60">{item.releaseYear} {episodeLabel && `· ${episodeLabel}`}</p><div className="my-3 h-1 rounded-full bg-white/10 overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-violet-500 via-fuchsia-400 to-teal-300" style={{ width: `${percent}%` }} /></div><p className="text-xs text-white/60">{t('history.inProgress', { percent })} · {t('history.continue')}</p></div>
           </button>
-          <div className="border-t border-white/10 px-4 py-3"><button className="text-sm text-white/60 hover:text-white disabled:opacity-50" disabled={remove.isPending} onClick={() => remove.mutate(item)}>{t('common.remove')}</button></div>
+          <div className="px-1 pb-1"><button className="km-btn-ghost rounded-lg px-2.5 py-1 text-xs font-semibold hover:text-rose-300 disabled:opacity-50" disabled={remove.isPending} onClick={() => remove.mutate(item)}>{t('common.remove')}</button></div>
         </article>
       })}
     </div>

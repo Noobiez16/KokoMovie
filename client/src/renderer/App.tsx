@@ -1,41 +1,81 @@
-import { Suspense, lazy, useEffect } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from './store/auth'
 import { useSettingsStore } from './store/settings'
 import { LOCAL_PROFILE, LOCAL_PROFILE_ID } from './api/user'
 import { UpdateNotification } from './components/UpdateNotification'
 import { PlayerHost } from './components/player/PlayerHost'
 import { HelpCenter } from './components/HelpCenter'
-import { useTranslation } from 'react-i18next'
+import { AppLoadingScreen } from './components/ui/AppLoadingScreen'
+import { AppShellLayout } from './components/layout/AppLayout'
+import { NavigationMotionProvider } from './components/layout/SlidingNavIndicator'
+import { BrowsePage } from './pages/Browse'
+import { MoviesPage } from './pages/Movies'
+import { SeriesPage } from './pages/Series'
+import { HistoryPage } from './pages/History'
+import { PlayerPage } from './pages/Player'
 
-const BrowsePage = lazy(() => import('./pages/Browse').then((m) => ({ default: m.BrowsePage })))
-const MoviesPage = lazy(() => import('./pages/Movies').then((m) => ({ default: m.MoviesPage })))
-const SeriesPage = lazy(() => import('./pages/Series').then((m) => ({ default: m.SeriesPage })))
 const SearchPage = lazy(() => import('./pages/Search').then((m) => ({ default: m.SearchPage })))
 const ContentDetailPage = lazy(() => import('./pages/ContentDetail').then((m) => ({ default: m.ContentDetailPage })))
-const PlayerPage = lazy(() => import('./pages/Player').then((m) => ({ default: m.PlayerPage })))
-const HistoryPage = lazy(() => import('./pages/History').then((m) => ({ default: m.HistoryPage })))
 const ContinueWatchingPage = lazy(() => import('./pages/ContinueWatching').then((m) => ({ default: m.ContinueWatchingPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 const DownloadsPage = lazy(() => import('./pages/Downloads').then((m) => ({ default: m.DownloadsPage })))
 const ProvidersPage = lazy(() => import('./pages/Providers').then((m) => ({ default: m.ProvidersPage })))
 
-function LoadingScreen() {
-  const { t } = useTranslation()
-  return (
-    <div className="min-h-screen bg-km-bg flex items-center justify-center" aria-label={t('common.loading')}>
-      <div className="flex flex-col items-center gap-4">
-        <h1 className="text-2xl font-bold text-km-accent">KokoMovie</h1>
-        <div className="w-6 h-6 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-      </div>
-    </div>
-  )
+const INTRO_SAFETY_TIMEOUT_MS = 7600
+const INTRO_EXIT_DURATION_MS = 360
+
+function isDirectPlayerRoute(): boolean {
+  if (typeof window === 'undefined') return false
+  return /^#\/player(?:\/|$|\?)/.test(window.location.hash) || /^\/player(?:\/|$)/.test(window.location.pathname)
+}
+
+function shouldSkipIntroImmediately(): boolean {
+  const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)
+  const isWebdriver = typeof navigator !== 'undefined' && navigator.webdriver === true
+  const prefersReducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  return isJsdom || isWebdriver || prefersReducedMotion || isDirectPlayerRoute()
 }
 
 export function App() {
   const setAccount = useAuthStore((s) => s.setAccount)
   const setActiveProfile = useAuthStore((s) => s.setActiveProfile)
-  const { setTmdbApiKey, clearTmdbApiKey, setTmdbKeyHydrated } = useSettingsStore()
+  const hydrateTmdbApiKey = useSettingsStore((s) => s.hydrateTmdbApiKey)
+  const tmdbKeyHydrated = useSettingsStore((s) => s.tmdbKeyHydrated)
+  const location = useLocation()
+  const initialPathRef = useRef(location.pathname)
+  const [introReadyToExit, setIntroReadyToExit] = useState(shouldSkipIntroImmediately)
+  const [introDone, setIntroDone] = useState(shouldSkipIntroImmediately)
+
+  useEffect(() => {
+    if (!introDone && location.pathname !== initialPathRef.current) {
+      setIntroReadyToExit(true)
+      setIntroDone(true)
+    }
+  }, [introDone, location.pathname])
+
+  const handleIntroComplete = useCallback(() => {
+    setIntroReadyToExit(true)
+  }, [])
+
+  useEffect(() => {
+    if (introReadyToExit) return
+    const safetyTimer = window.setTimeout(() => {
+      setIntroReadyToExit(true)
+    }, INTRO_SAFETY_TIMEOUT_MS)
+    return () => window.clearTimeout(safetyTimer)
+  }, [introReadyToExit])
+
+  useEffect(() => {
+    if (!introReadyToExit || !tmdbKeyHydrated || introDone) return
+    const exitTimer = window.setTimeout(() => {
+      setIntroDone(true)
+    }, INTRO_EXIT_DURATION_MS)
+    return () => window.clearTimeout(exitTimer)
+  }, [introDone, introReadyToExit, tmdbKeyHydrated])
+
+  const showIntroOverlay = !introDone
+  const isIntroExiting = introReadyToExit && tmdbKeyHydrated && !introDone
 
   // KokoMovie is fully local: there is no login. Seed a single on-device
   // identity so components that key off the active profile keep working.
@@ -45,42 +85,62 @@ export function App() {
     if (!savedProfile || savedProfile.id !== LOCAL_PROFILE_ID) setActiveProfile(LOCAL_PROFILE)
   }, [setAccount, setActiveProfile])
 
-  // Hydrate the saved TMDB key (stored per-account in the OS keychain).
+  // Hydrate the saved TMDB key before the initial route requests catalog data.
   useEffect(() => {
-    setTmdbKeyHydrated(false)
-    window.electronAPI?.getTmdbApiKey(LOCAL_PROFILE_ID)
-      .then((key) => (key ? setTmdbApiKey(key) : clearTmdbApiKey()))
-      .finally(() => setTmdbKeyHydrated(true))
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    let active = true
+    const getKey = window.electronAPI?.getTmdbApiKey
+    if (!getKey) {
+      hydrateTmdbApiKey(null)
+      return
+    }
+    getKey(LOCAL_PROFILE_ID)
+      .then((key) => {
+        if (active) hydrateTmdbApiKey(key)
+      })
+      .catch(() => {
+        if (active) hydrateTmdbApiKey(null)
+      })
+    return () => { active = false }
+  }, [hydrateTmdbApiKey])
 
   return (
-    <Suspense fallback={<LoadingScreen />}>
+    <NavigationMotionProvider>
+      <div className="km-cosmic-background" aria-hidden="true" />
       <UpdateNotification />
       <HelpCenter />
-      <Routes>
-        <Route path="/browse" element={<BrowsePage />} />
-        <Route path="/movies" element={<MoviesPage />} />
-        <Route path="/series" element={<SeriesPage />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/content/:id" element={<ContentDetailPage />} />
-        <Route path="/player/:contentId" element={<PlayerPage />} />
-        <Route path="/player/:contentId/:episodeId" element={<PlayerPage />} />
-        <Route path="/downloads" element={<DownloadsPage />} />
-        <Route path="/history" element={<HistoryPage />} />
-        <Route path="/continue-watching" element={<ContinueWatchingPage />} />
-        <Route path="/providers" element={<ProvidersPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        {/* Legacy redirects → straight into the app */}
-        <Route path="/home" element={<Navigate to="/browse" replace />} />
-        <Route path="/login" element={<Navigate to="/browse" replace />} />
-        <Route path="/register" element={<Navigate to="/browse" replace />} />
-        <Route path="/profiles" element={<Navigate to="/browse" replace />} />
-        <Route path="/" element={<Navigate to="/browse" replace />} />
-        <Route path="*" element={<Navigate to="/browse" replace />} />
-      </Routes>
-      {/* Persistent player: lives outside <Routes> so playback continues across navigation
-          and can shrink into a draggable Picture-in-Picture overlay. */}
+      {!tmdbKeyHydrated ? (
+        showIntroOverlay ? null : <div role="status" aria-busy="true" className="min-h-screen w-full bg-km-bg" />
+      ) : (
+        <Suspense fallback={null}>
+          <Routes>
+            <Route element={<AppShellLayout />}>
+              <Route path="/browse" element={<BrowsePage />} />
+              <Route path="/movies" element={<MoviesPage />} />
+              <Route path="/series" element={<SeriesPage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/content/:id" element={<ContentDetailPage />} />
+              <Route path="/downloads" element={<DownloadsPage />} />
+              <Route path="/history" element={<HistoryPage />} />
+              <Route path="/continue-watching" element={<ContinueWatchingPage />} />
+              <Route path="/providers" element={<ProvidersPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+            <Route path="/player/:contentId" element={<PlayerPage />} />
+            <Route path="/player/:contentId/:episodeId" element={<PlayerPage />} />
+            {/* Legacy redirects → straight into the app */}
+            <Route path="/home" element={<Navigate to="/browse" replace />} />
+            <Route path="/login" element={<Navigate to="/browse" replace />} />
+            <Route path="/register" element={<Navigate to="/browse" replace />} />
+            <Route path="/profiles" element={<Navigate to="/browse" replace />} />
+            <Route path="/" element={<Navigate to="/browse" replace />} />
+            <Route path="*" element={<Navigate to="/browse" replace />} />
+          </Routes>
+        </Suspense>
+      )}
+      {showIntroOverlay && (
+        <AppLoadingScreen exiting={isIntroExiting} onComplete={handleIntroComplete} />
+      )}
       <PlayerHost />
-    </Suspense>
+    </NavigationMotionProvider>
   )
 }

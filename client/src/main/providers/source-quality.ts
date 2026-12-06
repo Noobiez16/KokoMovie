@@ -101,14 +101,98 @@ function isCam(type: StreamReleaseType): boolean {
   return type === 'cam' || type === 'telesync'
 }
 
-export function rankProviderResults(results: ProviderResult[]): ProviderResult[] {
+const AUDIO_LANG_ALIASES: Record<string, string> = {
+  eng: 'en',
+  spa: 'es',
+  fra: 'fr',
+  fre: 'fr',
+  deu: 'de',
+  ger: 'de',
+  ita: 'it',
+  por: 'pt',
+  pob: 'pt',
+  rus: 'ru',
+  zho: 'zh',
+  chi: 'zh',
+  jpn: 'ja',
+  kor: 'ko',
+  ara: 'ar',
+  tur: 'tr',
+  pol: 'pl',
+  nld: 'nl',
+  dut: 'nl',
+  hin: 'hi',
+  swe: 'sv',
+}
+
+const NON_LANGUAGE_LABELS = new Set([
+  'default', 'original', 'main', 'track', 'audio', 'stereo', 'mono',
+  'aac', 'ac3', 'eac3', 'und', 'unknown', 'none', 'commentary',
+])
+
+const AUDIO_LANG_KEYWORDS: Array<[RegExp, string]> = [
+  [/\b(?:spanish|espa[nñ]ol|espanol|latino|latam|castellano)\b/i, 'es'],
+  [/\b(?:english|ingl[eé]s|ingles)\b/i, 'en'],
+  [/\b(?:french|fran[cç]ais|francais|truefrench|vff|vfq)\b/i, 'fr'],
+  [/\b(?:german|deutsch)\b/i, 'de'],
+  [/\b(?:italian|italiano)\b/i, 'it'],
+  [/\b(?:portuguese|portugu[eê]s|portugues|dublado|brazilian)\b/i, 'pt'],
+  [/\b(?:russian)\b/i, 'ru'],
+  [/\b(?:japanese)\b/i, 'ja'],
+  [/\b(?:korean)\b/i, 'ko'],
+  [/\b(?:chinese|mandarin|cantonese)\b/i, 'zh'],
+  [/\b(?:hindi)\b/i, 'hi'],
+  [/\b(?:arabic)\b/i, 'ar'],
+  [/\b(?:turkish)\b/i, 'tr'],
+  [/\b(?:polish)\b/i, 'pl'],
+  [/\b(?:dutch)\b/i, 'nl'],
+  [/\b(?:swedish)\b/i, 'sv'],
+]
+
+function normalizeAudioLangCode(raw?: string): string {
+  const trimmed = (raw ?? '').trim().toLowerCase()
+  if (!trimmed || NON_LANGUAGE_LABELS.has(trimmed)) return ''
+  if (/^[a-z]{2}$/.test(trimmed)) return trimmed
+  if (AUDIO_LANG_ALIASES[trimmed]) return AUDIO_LANG_ALIASES[trimmed]!
+  if (/^[a-z]{2,3}[-_][a-z0-9]{2,4}$/i.test(trimmed)) {
+    const prefix = trimmed.split(/[-_]/)[0]!
+    if (NON_LANGUAGE_LABELS.has(prefix)) return ''
+    if (prefix.length === 2) return prefix
+    if (AUDIO_LANG_ALIASES[prefix]) return AUDIO_LANG_ALIASES[prefix]!
+  }
+  for (const [pattern, code] of AUDIO_LANG_KEYWORDS) {
+    if (pattern.test(trimmed)) return code
+  }
+  return ''
+}
+
+function hasPreferredAudio(result: ProviderResult, preferredLang: string): boolean {
+  if (!preferredLang) return false
+  const audioLangs = result.streams[0]?.audioLangs
+  if (!audioLangs || audioLangs.length === 0) return false
+  return audioLangs.some((lang) => normalizeAudioLangCode(lang) === preferredLang)
+}
+
+export function rankProviderResults(
+  results: ProviderResult[],
+  preferredAudioLang?: string,
+): ProviderResult[] {
+  const preferredLang = normalizeAudioLangCode(preferredAudioLang)
   return results
-    .map((result, index) => ({ result, index, quality: qualityFor(result) }))
+    .map((result, index) => ({
+      result,
+      index,
+      quality: qualityFor(result),
+      preferredAudio: hasPreferredAudio(result, preferredLang),
+      multiAudio: (result.streams[0]?.audioLangs?.length ?? 0) >= 2,
+    }))
     .sort((a, b) =>
       Number(isCam(a.quality.releaseType)) - Number(isCam(b.quality.releaseType))
       || Number(b.quality.mediaValidated) - Number(a.quality.mediaValidated)
       || b.quality.resolution - a.quality.resolution
+      || Number(b.preferredAudio) - Number(a.preferredAudio)
       || releaseRank(a.quality.releaseType) - releaseRank(b.quality.releaseType)
+      || Number(b.multiAudio) - Number(a.multiAudio)
       || a.index - b.index)
     .map(({ result }) => result)
 }

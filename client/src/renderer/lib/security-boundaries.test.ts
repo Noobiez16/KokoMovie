@@ -255,7 +255,7 @@ describe('torrent seek and source-switch boundaries', () => {
     expect(player).toContain('const [torrentSeeking, setTorrentSeeking] = useState(false)')
     expect(player).toContain('if (torrentSeeking) return')
     expect(player).toContain('if (torrentSeekingRef.current) {')
-    expect(player).toContain('}, [initialLoading, isBuffering, switchingSource, torrentSeeking, activeStreamUrl])')
+    expect(player).toContain('}, [initialLoading, isBuffering, switchingSource, torrentSeeking, activeStreamUrl, sourceSwitchNonce])')
   })
 
   // The grace window must end on success AND on failure, or the watchdogs stay disarmed forever.

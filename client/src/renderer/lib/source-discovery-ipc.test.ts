@@ -34,7 +34,13 @@ vi.mock('../../main/diagnostics', () => ({ writeDiagnosticEvent: vi.fn() }))
 vi.mock('../../main/stream-extractor/index', () => ({ extractStreamWithRetry: boundary.extract }))
 
 import { getBundledProviders } from '../../main/providers/registry'
-import { getStandardHeight, registerProvidersIpc } from '../../main/ipc/providers'
+import {
+  filterAndSortHlsMasterVariants,
+  getStandardHeight,
+  normalizeAudioLang,
+  parseAudioLangs,
+  registerProvidersIpc,
+} from '../../main/ipc/providers'
 import { setTrustedRendererWebContentsId } from '../../main/ipc/security'
 
 type SearchResult = ProviderResult & { allStreams?: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }
@@ -294,6 +300,137 @@ describe('registered source discovery IPC', () => {
     expect((await lookup.promise)?.streams[0]?.qualityInfo?.resolution).toBe(2160)
     expect(boundary.request.mock.calls[2]?.[0]).toBe('https://other.example.test/vidbinge/new-path/variant.m3u8')
   })
+
+  it('resolves progressive 1080p after 2200ms while a hung provider is still searching', async () => {
+    sources([['vidbinge', { delay: 100, resolution: 1080, release: 'web-dl' }], ['vidsrc', { hang: true }]])
+    const lookup = search('progressive-1080p')
+    await vi.advanceTimersByTimeAsync(2299)
+    expect(lookup.state.settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(lookup.state.settled).toBe(true)
+    expect((await lookup.promise)?.providerId).toBe('vidbinge')
+    expect(lookup.state.value?.streams[0]?.qualityInfo?.resolution).toBe(1080)
+    expect(lookup.state.value?.sourceStatuses).toContainEqual(expect.objectContaining({ providerId: 'vidsrc', state: 'searching' }))
+    await vi.advanceTimersByTimeAsync(40000)
+    expect(sender.send.mock.calls.at(-1)?.[1].sourceStatuses).toContainEqual(expect.objectContaining({ providerId: 'vidsrc', state: 'timed-out' }))
+  })
+
+  it('upgrades 1080p to 2160p immediately when 4K arrives within the 2200ms window', async () => {
+    sources([
+      ['vidbinge', { delay: 100, resolution: 1080, release: 'web-dl' }],
+      ['vidsrc', { delay: 1500, resolution: 2160, release: 'web-dl' }],
+      ['vidlink', { hang: true }],
+    ])
+    const lookup = search('upgrade-1080-to-4k')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lookup.state.settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(501)
+    expect(lookup.state.settled).toBe(true)
+    expect((await lookup.promise)?.providerId).toBe('vidsrc')
+    expect(lookup.state.value?.streams[0]?.qualityInfo?.resolution).toBe(2160)
+  })
+
+  it('upgrades 720p to 1080p within 8500ms and resolves 720p after 8500ms if others hang', async () => {
+    sources([
+      ['vidbinge', { delay: 100, resolution: 720, release: 'web-dl' }],
+      ['vidsrc', { delay: 4000, resolution: 1080, release: 'web-dl' }],
+      ['vidlink', { hang: true }],
+    ])
+    const upgraded = search('upgrade-720-to-1080')
+    await vi.advanceTimersByTimeAsync(6199)
+    expect(upgraded.state.settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(upgraded.state.settled).toBe(true)
+    expect((await upgraded.promise)?.providerId).toBe('vidsrc')
+    expect(upgraded.state.value?.streams[0]?.qualityInfo?.resolution).toBe(1080)
+
+    await boundary.handlers.get('providers:cancelSearch')!(event, 'upgrade-720-to-1080')
+
+    sources([['vidbinge', { delay: 100, resolution: 720, release: 'web-dl' }], ['vidsrc', { hang: true }]])
+    const fallback = search('fallback-720p')
+    await vi.advanceTimersByTimeAsync(8599)
+    expect(fallback.state.settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(fallback.state.settled).toBe(true)
+    expect((await fallback.promise)?.providerId).toBe('vidbinge')
+  })
+
+  it('supersedes an active getFirstStream search when the same renderer starts another', async () => {
+    sources([['vidbinge', { hang: true }]])
+    const first = search('first-search')
+    await vi.advanceTimersByTimeAsync(1)
+    const firstSignal = boundary.extract.mock.calls[0]?.[1].signal as AbortSignal
+    expect(firstSignal.aborted).toBe(false)
+
+    sources([['vidbinge', { delay: 50, resolution: 2160 }]])
+    const second = search('second-search')
+    expect(firstSignal.aborted).toBe(true)
+    expect(await first.promise).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(51)
+    expect((await second.promise)?.providerId).toBe('vidbinge')
+  })
+
+  it('cancels an active search via providers:cancelSearch only when searchId matches or is omitted', async () => {
+    sources([['vidbinge', { hang: true }]])
+    const lookup = search('cancel-target')
+    await vi.advanceTimersByTimeAsync(1)
+    const signal = boundary.extract.mock.calls[0]?.[1].signal as AbortSignal
+
+    expect(await boundary.handlers.get('providers:cancelSearch')!(event, 'different-id')).toEqual({ ok: true })
+    expect(signal.aborted).toBe(false)
+    expect(lookup.state.settled).toBe(false)
+
+    expect(await boundary.handlers.get('providers:cancelSearch')!(event, 'cancel-target')).toEqual({ ok: true })
+    expect(signal.aborted).toBe(true)
+    expect(await lookup.promise).toBeNull()
+
+    const second = search('cancel-any')
+    await vi.advanceTimersByTimeAsync(1)
+    const secondSignal = boundary.extract.mock.calls[1]?.[1].signal as AbortSignal
+    expect(await boundary.handlers.get('providers:cancelSearch')!(event)).toEqual({ ok: true })
+    expect(secondSignal.aborted).toBe(true)
+    expect(await second.promise).toBeNull()
+  })
+
+  it('aborts an active search when the sender WebContents is destroyed', async () => {
+    sources([['vidbinge', { hang: true }]])
+    const destroyableSender = Object.assign(new EventEmitter(), { id: 99, mainFrame: frame, send: vi.fn() })
+    const destroyableEvent = { sender: destroyableSender, senderFrame: frame } as unknown as IpcMainInvokeEvent
+    setTrustedRendererWebContentsId(destroyableSender.id, frame.url)
+
+    const lookupPromise = boundary.handlers.get('providers:getFirstStream')!(destroyableEvent, request, 'destroyed-search')
+    await vi.advanceTimersByTimeAsync(1)
+    const signal = boundary.extract.mock.calls[0]?.[1].signal as AbortSignal
+    expect(signal.aborted).toBe(false)
+
+    destroyableSender.emit('destroyed')
+    expect(signal.aborted).toBe(true)
+    expect(await lookupPromise).toBeNull()
+  })
+
+  it('prefers an equal-resolution stream carrying requested audioLang metadata', async () => {
+    sources([
+      ['vidbinge', {
+        delay: 100,
+        body: '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="eng"\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nvariant.m3u8',
+      }],
+      ['vidsrc', {
+        delay: 200,
+        body: '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Spanish",LANGUAGE="spa"\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nvariant.m3u8',
+      }],
+    ])
+
+    const state = { settled: false, value: undefined as SearchResult | null | undefined }
+    const promise = (boundary.handlers.get('providers:getFirstStream')!(event, { ...request, audioLang: 'es' }, 'audio-lang-search') as Promise<SearchResult | null>)
+      .then((value) => { state.settled = true; state.value = value; return value })
+
+    await vi.advanceTimersByTimeAsync(205)
+    const winner = await promise
+    expect(winner?.providerId).toBe('vidsrc')
+    expect(winner?.streams[0]?.audioLangs).toEqual(['es'])
+    expect(winner?.allStreams?.map((item) => item.providerId)).toEqual(['vidsrc', 'vidbinge'])
+  })
 })
 
 describe('main nominal geometry', () => {
@@ -305,4 +442,71 @@ describe('main nominal geometry', () => {
     ('does not infer a tier from invalid dimensions %ix%i', (width, height) => {
       expect(getStandardHeight(width, height)).toBe(0)
     })
+
+  it('filters sub-720p HLS variants, sorts high-res variants descending, and preserves non-variant tags', () => {
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-SESSION-KEY:METHOD=AES-128,URI="https://cdn.example.test/session.key"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",URI="en.m3u8"',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.test/key.bin"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360',
+      '360p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720',
+      '720p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x800',
+      '1080p-low.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080',
+      '1080p-high.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=10000000,RESOLUTION=2560x1440',
+      '1440p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=18000000,RESOLUTION=3840x1600',
+      '2160p.m3u8',
+    ].join('\n')
+
+    expect(filterAndSortHlsMasterVariants(master).split('\n')).toEqual([
+      '#EXTM3U',
+      '#EXT-X-SESSION-KEY:METHOD=AES-128,URI="https://cdn.example.test/session.key"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",URI="en.m3u8"',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.test/key.bin"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=18000000,RESOLUTION=3840x1600',
+      '2160p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=10000000,RESOLUTION=2560x1440',
+      '1440p.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080',
+      '1080p-high.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x800',
+      '1080p-low.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720',
+      '720p.m3u8',
+    ])
+
+    const sdOnly = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360',
+      '360p.m3u8',
+    ].join('\n')
+    expect(filterAndSortHlsMasterVariants(sdOnly)).toBe(sdOnly)
+  })
+
+  it('normalizes HLS audio languages accurately and rejects generic non-language labels', () => {
+    for (const label of ['Default', 'Original', 'Main', 'Track 1', 'Audio', 'Stereo', 'Mono', 'AAC', 'AC3', 'EAC3', 'und', 'Unknown', 'None', 'Commentary']) {
+      expect(normalizeAudioLang(label)).toBe('')
+    }
+    expect(normalizeAudioLang('es-419')).toBe('es')
+    expect(normalizeAudioLang('pt-BR')).toBe('pt')
+    expect(normalizeAudioLang('und', 'Español Latino')).toBe('es')
+    expect(normalizeAudioLang('und', 'TrueFrench')).toBe('fr')
+
+    const master = [
+      '#EXTM3U',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Default"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="und",NAME="Track 1"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="und",NAME="Spanish"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="es-419",NAME="Español Latino"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="pt-BR",NAME="Dublado"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="eng",NAME="English"',
+    ].join('\n')
+
+    expect(parseAudioLangs(master)).toEqual(['es', 'pt', 'en'])
+  })
 })

@@ -44,7 +44,7 @@ export const libraryExportSchema = z.object({
 }).strict().superRefine((payload, context) => {
   const estimatedBytes = payload.artwork?.reduce((total, entry) => total + entry.data.length, 0) ?? 0
   if (estimatedBytes > 70_000_000) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Artwork payload exceeds the portable format limit' })
+    context.addIssue({ code: 'custom', message: 'Artwork payload exceeds the portable format limit' })
   }
 })
 

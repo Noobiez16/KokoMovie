@@ -39,11 +39,14 @@ function parseAuthority(authority: string): { hostname: string; port: number } {
   return { hostname: parsed.hostname, port }
 }
 
+const TUNNEL_TIMEOUT_MS = 30_000
+
 async function forwardHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
   if (!request.url) return rejectHttp(response, 400)
   const target = validateExtractorRequestTarget(request.url, [])
   if (target.protocol !== 'http:') return rejectHttp(response, 400)
   const pinnedAddress = await resolvePinnedAddress(target.hostname)
+  if (response.destroyed || request.destroyed) return
   const headers: Record<string, string | string[] | undefined> = { ...request.headers, host: target.host, connection: 'close' }
   delete headers['proxy-authorization']
   delete headers['proxy-connection']
@@ -57,29 +60,48 @@ async function forwardHttp(request: IncomingMessage, response: ServerResponse): 
     headers,
     agent: false,
   }, (upstreamResponse) => {
+    if (response.destroyed) {
+      upstreamResponse.destroy()
+      return
+    }
     response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers)
     upstreamResponse.once('error', () => response.destroy())
     response.once('close', () => upstreamResponse.destroy())
     upstreamResponse.pipe(response)
   })
+  upstream.setTimeout(TUNNEL_TIMEOUT_MS, () => upstream.destroy(new Error('Upstream timeout')))
   upstream.on('error', () => rejectHttp(response, 502))
+  request.once('error', () => upstream.destroy())
   response.once('close', () => upstream.destroy())
   request.pipe(upstream)
 }
 
 async function openTunnel(authority: string, clientSocket: Duplex, head: Buffer): Promise<void> {
+  if (clientSocket.destroyed) return
   const { hostname, port } = parseAuthority(authority)
   validateExtractorRequestTarget(`https://${hostname}:${port}/`, [])
   const pinnedAddress = await resolvePinnedAddress(hostname)
+  if (clientSocket.destroyed) return
   const upstream = connect({ host: pinnedAddress, family: isIP(pinnedAddress), port })
+  const closeTunnel = () => {
+    upstream.destroy()
+    clientSocket.destroy()
+  }
+  upstream.setTimeout(TUNNEL_TIMEOUT_MS, closeTunnel)
   upstream.once('connect', () => {
+    if (clientSocket.destroyed) {
+      upstream.destroy()
+      return
+    }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     if (head.length > 0) upstream.write(head)
     upstream.pipe(clientSocket)
     clientSocket.pipe(upstream)
   })
   upstream.once('error', () => rejectTunnel(clientSocket))
+  upstream.once('close', closeTunnel)
   clientSocket.once('error', () => upstream.destroy())
+  clientSocket.once('close', closeTunnel)
 }
 
 export async function startFilteringProxy(): Promise<string> {

@@ -25,6 +25,8 @@ import {
 
 const MAX_IMPORT_BYTES = 75 * 1024 * 1024
 const MAX_ARTWORK_BYTES = 50 * 1024 * 1024
+const MAX_PENDING_IMPORTS = 3
+const IMPORT_PREVIEW_TTL_MS = 10 * 60_000
 const importApplySchema = z.object({
   token: z.string().uuid(),
   mode: z.enum(['merge', 'replace']),
@@ -34,9 +36,23 @@ interface PendingImport {
   payload: LibraryExportPayload
   preview: LibraryImportPreview
   expiresAt: number
+  timer: ReturnType<typeof setTimeout>
 }
 
 const pendingImports = new Map<string, PendingImport>()
+
+function deletePendingImport(token: string): void {
+  const entry = pendingImports.get(token)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  pendingImports.delete(token)
+}
+
+function pruneExpiredImports(now = Date.now()): void {
+  for (const [token, entry] of pendingImports) {
+    if (entry.expiresAt < now) deletePendingImport(token)
+  }
+}
 
 function parentWindow(): BrowserWindow | undefined {
   return BrowserWindow.getAllWindows()[0]
@@ -250,24 +266,33 @@ export function registerLibraryPortabilityIpc(): void {
     if (statSync(path).size > MAX_IMPORT_BYTES) throw new Error('Library import is too large')
     const payload = libraryExportSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
     const preview = previewPayload(payload)
+    const now = Date.now()
+    pruneExpiredImports(now)
+    while (pendingImports.size >= MAX_PENDING_IMPORTS) {
+      const oldest = pendingImports.keys().next().value
+      if (oldest === undefined) break
+      deletePendingImport(oldest)
+    }
     const token = randomUUID()
-    const expiresAt = Date.now() + 10 * 60_000
-    pendingImports.set(token, { payload, preview, expiresAt })
-    setTimeout(() => pendingImports.delete(token), 10 * 60_000).unref()
+    const expiresAt = now + IMPORT_PREVIEW_TTL_MS
+    const timer = setTimeout(() => pendingImports.delete(token), IMPORT_PREVIEW_TTL_MS)
+    timer.unref?.()
+    pendingImports.set(token, { payload, preview, expiresAt, timer })
     return { cancelled: false, token, preview }
   }))
 
   ipcMain.handle('library:import-apply', trustedIpcHandler(async (_event, input: unknown) => {
+    pruneExpiredImports()
     const { token, mode } = importApplySchema.parse(input)
     const pending = pendingImports.get(token)
     if (!pending || pending.expiresAt < Date.now()) {
-      pendingImports.delete(token)
+      deletePendingImport(token)
       throw new Error('Import preview expired; choose the file again')
     }
+    deletePendingImport(token)
     const backupPath = await safetyBackup('before-import')
     const applied = applyPayload(pending.payload, mode)
     const artwork = restoreArtwork(pending.payload)
-    pendingImports.delete(token)
     return { ok: true, mode, backupPath, ...applied, artwork }
   }))
 }

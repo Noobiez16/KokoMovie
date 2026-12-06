@@ -870,3 +870,60 @@ A living document of bugs that were fixed and **why they worked after the fix**.
 **Fix:** Expand each qualified 1080p release into explicit English, Spanish, French, and Russian download choices. Resolve the chosen magnet with its language code and force the torrent through the language-aware FFmpeg remux whenever a dub is requested, including MP4/WebM inputs. The downstream portable-MP4 finalizer then receives the chosen dub as audio track zero/default; add the language code to the saved title so multiple dubs remain distinguishable.
 
 **Do not:** Treat a release language badge as a filename-only choice, bypass the remux for a language-selected MP4/WebM torrent, reuse one episode magnet for a full-series bulk download, or claim a language the release metadata does not declare.
+
+---
+
+## DN-055: Keep PlayerControls menu components at module scope, preserve `<video>` on switch cancel / `hlsError` clear, and bound/cancel torrent dub resolution
+
+**Date:** 2026-11-16
+
+**Area:** `client/src/renderer/components/player/PlayerControls.tsx`, `client/src/renderer/components/player/VideoPlayer.tsx`, `client/src/main/ipc/torrent.ts`
+
+**Symptom:** Clicking Settings menu items (`Audio`, `Subtitles`, `Quality`) requires multiple clicks or misses; cancelling an active source/dub switch lands on `Stream Error` or leaves the Play button unable to resume after clearing `hlsError`; switching to a dead Spanish/multi-language P2P dub hangs for tens of seconds without cancelling the main-process torrent resolver.
+
+**Root cause:** Defining `HomeRow` and `BackHeader` inside `PlayerControls` caused React to treat them as new component types on every `timeupdate`/`buffered` render, unmounting and recreating `<button>` DOM nodes between pointer down and click; `cancelSourceSwitch` unconditionally set `hlsError` even when cancelling an optional switch from an already-working stream; `<video>` initialization/listener/subtitle effects omitted `Boolean(hlsError)` from dependencies so clearing `hlsError` left the newly remounted `<video>` unbound; and `tryPlayDub` / `torrent:resolve` lacked per-candidate deadlines and IPC abort support.
+
+**Fix:** Move `HomeRow` and `BackHeader` to module scope outside `PlayerControls`, add `type="button"` and pin controls while the Settings menu is open, stop click/pointer propagation on the menu popup, restore `preSwitchStateRef` and resume playback on non-fallback switch cancellation without setting `hlsError`, include `Boolean(hlsError)` (`hasHlsError`) in the `<video>` init/listener/subtitle `useEffect` dependencies, read `video.paused` directly in `handlePlayPause`, bound each `tryPlayDub` magnet candidate with a 15s timeout (up to 4 candidates, after an 8s on-demand `vixsrc` check) and 22s for direct `magnet:` switching, and expose `torrent:cancel-resolve` (`AbortController` tracked per renderer) to cancel main-process resolution promptly.
+
+**DO NOT:**
+- Define child UI components (`HomeRow`, `BackHeader`) inside `PlayerControls` render body (recreates `<button>` DOM nodes on every `timeupdate`, dropping clicks).
+- Set `hlsError` when cancelling an active source/dub switch from a working stream, or omit `Boolean(hlsError)` from `<video>` initialization, media-listener, and subtitle effect dependency arrays so remounted `<video>` elements fail to bind.
+- Leave `tryPlayDub` torrent resolution candidates unbounded or omit main-process IPC cancellation (`torrent:cancel-resolve`).
+
+---
+
+## DN-056: Strictly validate audio language labels, strip subtitle-only markers, and retain explicit HLS track selections across `AUDIO_TRACKS_UPDATED`
+
+**Date:** 2026-11-16
+
+**Area:** `client/src/main/ipc/providers.ts`, `client/src/main/providers/torrent-cache-lifecycle.ts`, `client/src/main/ipc/torrent.ts`, `client/src/renderer/components/player/VideoPlayer.tsx`
+
+**Symptom:** Audio menus display bogus languages (`'de'` from `"Default"`, `'tr'` from `"Track 1"`), Spanish/French dubs show zero working streams because subtitle-only `VOSTFR` or 6-flag packs masquerade as multi-audio dubs, and selecting an HLS audio track jumps back to track 0 when `AUDIO_TRACKS_UPDATED` fires again.
+
+**Root cause:** Calling `.slice(0, 2)` on unmapped strings turned generic stream labels like `"Default"`, `"Original"`, and `"Track 1"` into `'de'`, `'or'`, and `'tr'`; `parseAudioLangs` and `probeTorrentAudio` ignored `NAME=` / `title:` metadata when `LANGUAGE` was `'und'`; `torrent.ts` treated `vostfr` and multi-flag packs as audio dubs; and `VideoPlayer` reset `hls.audioTrack` during subsequent `AUDIO_TRACKS_UPDATED` events without preserving the user's explicit track choice or flushing buffered audio.
+
+**Fix:** Reject generic non-language labels (`default`, `original`, `main`, `track`, `audio`, `stereo`, `mono`, `aac`, `ac3`, `eac3`, `und`, `unknown`, `none`, `commentary`, `track 1`) in `normalizeAudioLang` / `normalizeLang`, fall back to `NAME=` / `title:` metadata and BCP-47 prefixes (`es-419`, `pt-BR`), sort non-commentary tracks ahead of commentary/SDH in `probeTorrentAudio`, strip subtitle-only markers and ignore non-English flags on `>= 3`-flag packs lacking explicit audio/dub keywords in `torrent.ts`, query regional Torrentio dub providers (`DUB_PROVIDERS_CONFIG` with fallback), and persist `userSelectedAudioTrackRef` across `AUDIO_TRACKS_UPDATED` while nudging `video.currentTime` on active HLS track switch.
+
+**DO NOT:**
+- Blindly `.slice(0, 2)` arbitrary audio track names or treat `default` / `track 1` / `und` as ISO language codes.
+- Treat `vostfr`, `subtitulado`, or multi-flag subtitle packs (`>= 3` flags with no audio/dub keyword) as dubbed audio sources.
+- Reset `hls.audioTrack` back to a default index inside `AUDIO_TRACKS_UPDATED` after the user explicitly selected a valid track index (`userSelectedAudioTrackRef`).
+
+---
+
+## DN-057: Avoid FFmpeg 5 MB probe stalls on 2 MiB piped startups, reject unprobeable MP4s / empty `vixsrc` dubs, and gate the `localhost:5173` dev bridge strictly to dev
+
+**Date:** 2026-11-16
+
+**Area:** `client/src/main/ipc/torrent.ts`, `client/src/main/providers/torrent-cache-lifecycle.ts`, `client/src/renderer/components/player/VideoPlayer.tsx`, `client/src/main/index.ts`, `client/vite.config.ts`, `client/src/renderer/main.tsx`
+
+**Symptom:** Live P2P dub playback hangs after the 2 MiB startup buffer finishes warming or stalls on EOF-`moov` `.mp4` and `> 18 GB` REMUX torrents; foreign dub switches pick single-audio English `vixsrc` streams or stall re-probing an already-finished `vixsrc` source; opening the Vite dev server on `http://localhost:5173` shows `<DesktopRequired />` without IPC access.
+
+**Root cause:** FFmpeg's default `pipe:0` probe waits for 5 MB / 5s before outputting the fMP4 header while `waitForTorrentStart` only warms 2 MiB; `resolveTorrent` accepted `probedTracks.length === 0` even when `probeTorrentAudio` failed on an EOF-`moov` `.mp4`; `getTorrentStreams` admitted `> 18 GB` REMUX releases and let `.mp4` tie `.mkv`; `tryPlayDub` treated `vixsrc` `audioLangs: []` (`declared.length === 0`) as matching any requested dub; and Vite at `localhost:5173` lacked a dev-only IPC bridge.
+
+**Fix:** Push `-probesize 512k -analyzeduration 1000000 -fflags +genpts` before `-i pipe:0` when `startSec === 0` in `serveTranscoded`; remove `|| probedTracks.length === 0` in `resolveTorrent`; exclude `remux`/`bdremux` and `> 18 GB` releases and prefer `.mkv` over `.mp4` in `getTorrentStreams`; sort non-commentary `(default)` tracks first in `probeTorrentAudio`; require `declared.includes(norm)` and skip `vixsrc` when already in `allStreams` or terminal `sourceStatuses` in `tryPlayDub`; and scope the `127.0.0.1:5174` `/__km_dev_ipc` server, `kmDevIpcBridgePlugin` (`70_000ms` upstream timeout), and `createDevBrowserElectronApi()` (`__isBrowserDevShim: true`) strictly to `isDev` / `import.meta.env.DEV && port === '5173'`.
+
+**DO NOT:**
+- Omit `-probesize 512k -analyzeduration 1000000 -fflags +genpts` on `startSec === 0` piped remuxing when startup buffers only 2 MiB.
+- Accept `probedTracks.length === 0` in `resolveTorrent` or `declared.length === 0` (`audioLangs: []`) on `vixsrc` in `tryPlayDub` as valid dub proof.
+- Enable the `127.0.0.1:5174` / `/__km_dev/ipc` dev bridge or `createDevBrowserElectronApi()` in `KOKOMOVIE_E2E=1` or packaged production builds — `<DesktopRequired />` and production security boundaries must stay enforced.

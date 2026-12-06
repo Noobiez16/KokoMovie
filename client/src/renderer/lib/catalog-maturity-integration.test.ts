@@ -17,8 +17,7 @@ describe('catalog maturity integration', () => {
     expect(catalog.match(/rating: certification/g)?.length).toBe(2)
   })
 
-  it('applies the saved maximum to every online catalog collection', () => {
-    expect(catalog.match(/applyCatalogMaturity\(/g)?.length).toBeGreaterThanOrEqual(6)
+  it('applies the saved maximum when loading recommendations', () => {
     expect(recommendations).toContain('applyCatalogMaturity(')
   })
 

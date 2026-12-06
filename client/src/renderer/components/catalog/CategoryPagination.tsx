@@ -19,10 +19,10 @@ export function CategoryPagination({ page, totalPages, onPageChange }: CategoryP
   const { t } = useTranslation()
   if (totalPages <= 1) return null
 
-  const button = 'px-3 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/10 hover:bg-purple-500/20 hover:border-purple-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition-all text-purple-300'
+  const button = 'km-button-secondary rounded-full border-0 px-4 py-1.5 text-xs font-semibold disabled:opacity-35 disabled:cursor-not-allowed'
 
   return (
-    <nav aria-label={t('catalog.categoryPages')} className="flex items-center justify-center gap-2 text-sm text-purple-300/50 mt-12 pt-8 border-t border-white/5">
+    <nav aria-label={t('catalog.categoryPages')} className="flex items-center justify-center gap-3 text-sm text-purple-300/65 mt-12 pt-4">
       <button
         disabled={page === 1}
         onClick={() => onPageChange(page - 1)}
@@ -30,7 +30,7 @@ export function CategoryPagination({ page, totalPages, onPageChange }: CategoryP
       >
         {t('catalog.previousPage')}
       </button>
-      <span className="font-medium" aria-live="polite">{t('catalog.pageOf', { page, total: totalPages })}</span>
+      <span className="font-medium px-3 py-1 rounded-full bg-purple-500/10 text-purple-100/90 text-xs" aria-live="polite">{t('catalog.pageOf', { page, total: totalPages })}</span>
       <button
         disabled={page >= totalPages}
         onClick={() => onPageChange(page + 1)}

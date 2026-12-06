@@ -109,6 +109,7 @@ interface ElectronAPI {
   toggleProvider: (id: string, enabled: boolean) => Promise<{ ok: boolean }>
   getStream: (providerId: string, req: StreamRequest) => Promise<ProviderResult>
   getFirstStream: (req: StreamRequest, searchId?: string) => Promise<ProviderResult | null>
+  cancelStreamSearch: (searchId?: string) => Promise<{ ok: boolean }>
   onStreamsCollected: (
     callback: (payload: { searchId: string; allStreams: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }) => void
   ) => () => void
@@ -122,6 +123,7 @@ interface ElectronAPI {
   // audio streams), which can differ from the requested one when a release advertises a dub it
   // only carries as subtitles. `audioLangs` is the probed stream list; empty when unreadable.
   torrentResolve: (magnet: string, audioLang?: string) => Promise<{ url?: string; transcoded?: boolean; audioLang?: string; requestedLang?: string; audioLangs?: string[]; error?: string }>
+  cancelTorrentResolve: () => Promise<{ ok: boolean }>
 }
 
 interface StreamRequest {

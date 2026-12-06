@@ -6,6 +6,8 @@ import { catalogApi, type ContentSummary } from '../../api/catalog'
 import { userApi } from '../../api/user'
 import { useSettingsStore } from '../../store/settings'
 import { Icon } from '../ui/Icon'
+import { Button } from '../ui/Button'
+import { SpinSwapIcon } from '../ui/SpinSwapIcon'
 
 export function HeaderSearch() {
   const { t } = useTranslation()
@@ -27,8 +29,8 @@ export function HeaderSearch() {
   }, [])
   useEffect(() => {
     if (disclosure.state !== 'closing') return
-    // Keep this fallback aligned with --km-motion-menu-close (160ms).
-    const timer = setTimeout(() => setDisclosure(previous => previous.state === 'closing' ? { ...previous, state: 'closed' } : previous), 160)
+    // Keep this fallback aligned with --km-motion-menu-close.
+    const timer = setTimeout(() => setDisclosure(previous => previous.state === 'closing' ? { ...previous, state: 'closed' } : previous), 140)
     return () => clearTimeout(timer)
   }, [disclosure.state])
   useEffect(() => {
@@ -52,11 +54,20 @@ export function HeaderSearch() {
     return () => document.removeEventListener('pointerdown', outside)
   }, [open, close])
   if (legacy) return null
-  return <div ref={container} className="km-header-search" data-open={open}
+  return <div ref={container} className="km-header-search" data-open={open} data-expanded={disclosure.state !== 'closed'}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close() }}
     onKeyDown={(event) => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(true) } }}>
-    <button ref={trigger} type="button" className="km-icon-button" aria-label={t('nav.search')} aria-expanded={open} aria-controls={open ? `${id}-disclosure` : undefined}
-      onClick={() => { if (open) close(true); else openSearch() }}><Icon name="search" /></button>
+    <button ref={trigger} type="button" className="km-icon-button km-header-search-trigger" aria-label={t('nav.search')} aria-expanded={open} aria-controls={open ? `${id}-disclosure` : undefined}
+      onClick={() => { if (open) close(true); else openSearch() }}>
+      <SpinSwapIcon iconKey={open ? 'open' : 'closed'}>
+        {open ? (
+          <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        ) : (
+          <Icon name="search" />
+        )}
+      </SpinSwapIcon>
+      {!open && <span className="km-header-search-hint" aria-hidden="true">{t('nav.search')}…</span>}
+    </button>
     {disclosure.state !== 'closed' && <SearchSuggestions key={disclosure.session} enabled={open} inputRef={input} id={id} close={close} />}
   </div>
 }
@@ -94,21 +105,27 @@ function SearchSuggestions({ enabled, inputRef, id, close }: { enabled: boolean;
     close()
     navigate(`/content/${item.id}`, { state: item.tmdbId ? { tmdbId: item.tmdbId, tmdbType: item.type === 'series' ? 'tv' : 'movie' } : undefined })
   }
+  const viewResults = () => {
+    if (!enabled || normalized.length < 2) return
+    close()
+    navigate({ pathname: '/search', search: new URLSearchParams({ q: normalized }).toString() }, { state: { focusSearch: true } })
+  }
   const keyboard = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!enabled) return
+    if (!enabled || event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (items.length) setActive(previous => event.key === 'ArrowDown' ? (previous + 1) % items.length : (previous <= 0 ? items.length - 1 : previous - 1))
     } else if (event.key === 'Enter') {
       event.preventDefault()
       if (items[active]) select(items[active])
+      else viewResults()
     }
   }
   useEffect(() => {
     if (active >= 0) document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
   }, [active, id])
   const error = preferences.isError || (ready && !search.isFetching && search.isError)
-  const busy = normalized.length >= 2 && (!ready || search.isFetching)
+  const busy = !error && normalized.length >= 2 && (!ready || search.isFetching)
   const showPanel = normalized.length >= 2
   return <div id={`${id}-disclosure`} className="km-header-search-expanded" data-closing={!enabled} aria-hidden={!enabled || undefined} inert={!enabled || undefined}>
     <input ref={inputRef} data-header-search type="search" role="combobox" aria-label={t('ui.searchLabel')} aria-autocomplete="list"
@@ -127,6 +144,11 @@ function SearchSuggestions({ enabled, inputRef, id, close }: { enabled: boolean;
           <span><strong>{item.title}</strong><small>{[item.releaseYear, item.type === 'movie' ? t('common.movie') : t('common.series'), item.imdbScore ? `★ ${item.imdbScore}` : null].filter(Boolean).join(' · ')}</small></span>
         </li>)}
       </ul>
+      <div className="mt-2 border-t border-white/10 px-1 pt-2">
+        <Button type="button" variant="ghost" size="sm" className="w-full justify-center" disabled={!enabled} onClick={viewResults}>
+          {t('ui.viewSearchResults')}
+        </Button>
+      </div>
     </div>}
   </div>
 }

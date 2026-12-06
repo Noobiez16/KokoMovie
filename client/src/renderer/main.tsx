@@ -2,13 +2,22 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { App } from './App'
 import { DesktopRequired } from './components/DesktopRequired'
 import { queryClient } from './api/queryClient'
 import { LocaleBootstrap } from './i18n/LocaleBootstrap'
+import { createDevBrowserElectronApi } from './lib/dev-browser-bridge'
 import './i18n'
 import './styles/globals.css'
+
+if (
+  typeof window !== 'undefined' &&
+  !window.electronAPI &&
+  import.meta.env.DEV &&
+  window.location?.port === '5173'
+) {
+  window.electronAPI = createDevBrowserElectronApi()
+}
 
 
 const root = document.getElementById('root')
@@ -22,7 +31,6 @@ createRoot(root).render(
           {window.electronAPI ? <App /> : <DesktopRequired />}
         </HashRouter>
       </LocaleBootstrap>
-      {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="top-left" />}
     </QueryClientProvider>
   </StrictMode>,
 )

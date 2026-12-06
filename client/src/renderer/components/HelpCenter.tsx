@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import changelog from '../../../../docs/changelog.md?raw'
+import { DarkSelect } from './ui/DarkSelect'
 
 type HelpView = 'documentation' | 'feedback'
 type FeedbackKind = 'Bug' | 'Feature' | 'Improvement' | 'Other'
@@ -52,12 +53,30 @@ function markdownLines(source: string) {
 
 export function HelpCenter() {
   const { t } = useTranslation()
+  const categoryLabelId = useId()
+  const headingId = useId()
+  const descriptionId = useId()
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const [view, setView] = useState<HelpView | null>(null)
   const [kind, setKind] = useState<FeedbackKind>('Bug')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [completion, setCompletion] = useState<{ text: string; version?: string; url: string } | null>(null)
   const renderedChangelog = useMemo(() => markdownLines(changelog), [])
+  const isOpen = view !== null
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!isOpen || !dialog) return
+    const previousFocus = document.activeElement
+    dialog.showModal()
+    closeButtonRef.current?.focus()
+    return () => {
+      dialog.close()
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
+    }
+  }, [isOpen])
 
   const checkFeedback = useCallback(async () => {
     const now = Date.now()
@@ -125,24 +144,44 @@ export function HelpCenter() {
 
   return (
     <>
-      {view && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setView(null) }}>
-        <section className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#100d1c] shadow-2xl">
-          <header className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-            <div><p className="text-lg font-bold text-white">{view === 'documentation' ? t('help.changelog') : t('help.sendFeedback')}</p><p className="text-xs text-white/45">{view === 'documentation' ? t('help.changelogDescription') : t('help.feedbackDescription')}</p></div>
-            <button onClick={() => setView(null)} className="rounded-lg p-2 text-white/50 hover:bg-white/10 hover:text-white" aria-label={t('common.close')}>✕</button>
+      {view && <dialog
+        ref={dialogRef}
+        aria-labelledby={headingId}
+        aria-describedby={descriptionId}
+        onCancel={(e) => { e.preventDefault(); setView(null) }}
+        onMouseDown={(e) => { if (e.target === e.currentTarget) setView(null) }}
+        className="km-surface-glass km-modal-enter m-auto w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-2xl p-0 backdrop:bg-black/75"
+      >
+        <div className="flex max-h-[85vh] flex-col">
+          <header className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-6">
+            <div><h2 id={headingId} className="text-lg font-bold text-white">{view === 'documentation' ? t('help.changelog') : t('help.sendFeedback')}</h2><p id={descriptionId} className="mt-1 text-xs text-violet-100/75">{view === 'documentation' ? t('help.changelogDescription') : t('help.feedbackDescription')}</p></div>
+            <button ref={closeButtonRef} type="button" onClick={() => setView(null)} className="km-btn-ghost p-2 text-violet-100/75" aria-label={t('common.close')}>✕</button>
           </header>
-          {view === 'documentation' ? <div className="overflow-y-auto px-7 pb-8">{renderedChangelog}</div> :
-            <div className="space-y-5 overflow-y-auto p-6">
-              <div className="rounded-xl border border-violet-500/20 bg-violet-500/10 p-4 text-xs leading-5 text-violet-200">{t('help.githubPrivacy')}</div>
-              <label className="block text-sm font-medium text-white/80">{t('help.category')}<select value={kind} onChange={(e) => setKind(e.target.value as FeedbackKind)} className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-violet-500">{(['Bug', 'Feature', 'Improvement', 'Other'] as FeedbackKind[]).map((value) => <option key={value} value={value}>{t(`help.kind.${value.toLowerCase()}`)}</option>)}</select></label>
-              <label className="block text-sm font-medium text-white/80">{t('help.feedbackTitle')}<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder={t('help.titlePlaceholder')} className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none placeholder:text-white/25 focus:border-violet-500" /></label>
-              <label className="block text-sm font-medium text-white/80">{t('help.details')}<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={7} placeholder={t('help.detailsPlaceholder')} className="mt-2 w-full resize-y rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none placeholder:text-white/25 focus:border-violet-500" /></label>
-              <div className="flex justify-end gap-3"><button onClick={() => setView(null)} className="rounded-xl px-4 py-2.5 text-sm text-white/60 hover:text-white">{t('common.cancel')}</button><button onClick={() => void submitFeedback()} disabled={!title.trim() || description.trim().length < 10} className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40">{t('help.reviewGithub')}</button></div>
+          {view === 'documentation' ? <div tabIndex={0} className="km-scrollbar-thin overflow-y-auto px-5 pb-8 sm:px-7">{renderedChangelog}</div> :
+            <div className="km-scrollbar-thin space-y-5 overflow-y-auto p-6">
+              <div className="rounded-xl bg-violet-500/12 p-4 text-xs leading-5 text-violet-200">{t('help.githubPrivacy')}</div>
+              <div>
+                <span id={categoryLabelId} className="mb-2 block text-sm font-medium text-violet-100/85">{t('help.category')}</span>
+                <DarkSelect
+                  id="help-feedback-category"
+                  ariaLabelledBy={categoryLabelId}
+                  value={kind}
+                  onChange={(next) => setKind(next as FeedbackKind)}
+                  options={(['Bug', 'Feature', 'Improvement', 'Other'] as FeedbackKind[]).map((value) => ({
+                    value,
+                    label: t(`help.kind.${value.toLowerCase()}`),
+                  }))}
+                  className="w-full"
+                />
+              </div>
+              <label className="block text-sm font-medium text-violet-100/85">{t('help.feedbackTitle')}<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder={t('help.titlePlaceholder')} className="km-input mt-2" /></label>
+              <label className="block text-sm font-medium text-violet-100/85">{t('help.details')}<textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={7} placeholder={t('help.detailsPlaceholder')} className="km-input mt-2 resize-y" /></label>
+              <div className="flex justify-end gap-3"><button onClick={() => setView(null)} className="km-button-secondary px-4 py-2 text-sm">{t('common.cancel')}</button><button onClick={() => void submitFeedback()} disabled={!title.trim() || description.trim().length < 10} className="km-btn-primary px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-40">{t('help.reviewGithub')}</button></div>
             </div>}
-        </section>
-      </div>}
-      {completion && <div className="fixed bottom-6 right-6 z-[130] w-96 max-w-[calc(100vw-3rem)] rounded-2xl border border-emerald-400/25 bg-[#101b18]/95 p-5 shadow-2xl backdrop-blur-xl">
-        <div className="flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">✓</div><div className="min-w-0 flex-1"><p className="font-semibold text-white">{t('help.feedbackCompleted')}</p><p className="mt-1 text-sm leading-5 text-white/65">{completion.text}</p>{completion.version && <p className="mt-2 text-xs font-medium text-emerald-300">{t('help.documentedVersion', { version: completion.version })}</p>}<div className="mt-3 flex gap-3"><a href={completion.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-violet-300 hover:text-violet-200">{t('help.viewResolution')}</a><button onClick={() => setCompletion(null)} className="text-xs text-white/45 hover:text-white">{t('help.dismiss')}</button></div></div></div>
+        </div>
+      </dialog>}
+      {completion && <div className="km-surface-glass km-toast-enter fixed bottom-6 right-6 z-[130] w-96 max-w-[calc(100vw-3rem)] rounded-2xl p-5">
+        <div className="flex gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-400/15 text-teal-300">✓</div><div className="min-w-0 flex-1"><p className="font-semibold text-white">{t('help.feedbackCompleted')}</p><p className="mt-1 text-sm leading-5 text-violet-100/70">{completion.text}</p>{completion.version && <p className="mt-2 text-xs font-medium text-teal-300">{t('help.documentedVersion', { version: completion.version })}</p>}<div className="mt-3 flex items-center gap-3"><a href={completion.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-violet-300 hover:text-violet-200">{t('help.viewResolution')}</a><button onClick={() => setCompletion(null)} className="km-btn-ghost px-2.5 py-1 text-xs">{t('help.dismiss')}</button></div></div></div>
       </div>}
     </>
   )

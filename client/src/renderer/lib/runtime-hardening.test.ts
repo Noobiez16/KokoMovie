@@ -13,8 +13,15 @@ describe('runtime and package hardening', () => {
       scripts: Record<string, string>
       devDependencies: Record<string, string>
     }
-    expect(rootPackage.version).toBe('2.0.0')
-    expect(clientPackage.version).toBe('2.0.0')
+    const lock = JSON.parse(read('package-lock.json')) as {
+      version: string
+      packages: Record<string, { version: string }>
+    }
+    expect(rootPackage.version).toBe('2.2.0')
+    expect(clientPackage.version).toBe(rootPackage.version)
+    expect(lock.version).toBe(rootPackage.version)
+    expect(lock.packages['']?.version).toBe(rootPackage.version)
+    expect(lock.packages.client?.version).toBe(clientPackage.version)
     expect(clientPackage.devDependencies.electron).toBe('43.4.1')
     expect(clientPackage.scripts['rebuild:native']).toContain('--version 43.4.1')
     for (const target of ['linux', 'win', 'mac']) {

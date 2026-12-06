@@ -1,5 +1,6 @@
 const enUS = {
   ui: {
+    viewSearchResults: 'View results',
     myLibrary: 'My Library',
     myLibraryDescription: 'Your saved titles and viewing history, on this device.',
     searchSuggestions: 'Suggested titles',
@@ -14,6 +15,7 @@ const enUS = {
     localLibrary: "Your library, on this device",
     tools: "Tools",
     help: "Help",
+    changelog: "Changelog",
     searchLabel: "Search movies and series",
     searchTitle: "Search",
     searchDescription: "Find your next movie or series.",
@@ -135,6 +137,7 @@ const enUS = {
     resultCount_one: '{{count}} result for “{{query}}”',
     resultCount_other: '{{count}} results for “{{query}}”',
     removeContinue: 'Remove from Continue Watching',
+    resumeRemaining: '{{count}} min left',
     moreInfo: 'More Info',
     trailer: 'Trailer',
     genres: {
@@ -144,6 +147,9 @@ const enUS = {
     },
   },
   detail: {
+    episodesLoadError: 'Could not load episodes.',
+    noEpisodes: 'No episodes are available.',
+    watchlistSaveError: 'Could not update My List.',
     overview: 'Overview',
     cast: 'Cast',
     seasons: 'Seasons',
@@ -174,9 +180,18 @@ const enUS = {
     chooseTorrentLanguage: 'Torrent · choose audio language',
   },
   player: {
+    moduleLoadFailed: 'The player could not load. Reload KokoMovie to try again.',
+    reloadApp: 'Reload KokoMovie',
+    volume: 'Volume',
+    seek: 'Playback position',
+    seekTime: '{{current}} of {{duration}}',
+    rewindTen: 'Back 10 seconds',
+    forwardTen: 'Forward 10 seconds',
     torrentCapacityBusy: 'All P2P slots are in use. Wait for a download to finish, cancel one, or try again in a minute.',
     findingStream: 'Finding the best stream…',
     noStream: 'No stream found',
+    desktopPlaybackRequired: 'Desktop playback is unavailable',
+    desktopPlaybackDescription: 'Open KokoMovie in the desktop app to play this title. If the app is already open, you can retry the search.',
     streamError: 'Stream error',
     retrying: 'Trying another source…',
     source: 'Source',
@@ -200,8 +215,15 @@ const enUS = {
     retrySearch: 'Retry Search',
     offlineNotFound: 'Offline download not found', offlineLoadFailed: 'Failed to load offline download', sessionFailed: 'Failed to start playback', nextEpisodeNoStream: 'No working stream was found for the next episode.', nextEpisodeLoadFailed: 'Could not load the next episode.', loadingNextEpisode: 'Loading next episode…', startingPlayback: 'Starting playback…', backToFullscreen: 'Back to fullscreen', resize: 'Resize', expand: 'Expand', nextTitle: 'Next: {{title}}', finalEpisode: 'Final episode — you’re all caught up',
     server: 'Server', auto: 'Auto', skipIntro: 'Skip Intro', playbackSettings: 'Playback settings', dubLanguages: 'Audio dub languages', noSubtitles: 'No subtitles found for this title', size: 'Size', syncing: 'Listening & syncing…', synced: 'Synced ✓', syncFailed: 'Couldn’t auto-sync — adjust below', autoSync: 'Auto-sync subtitles', autoSyncDescription: 'Keep playing for a few seconds while KokoMovie matches subtitles to the dialogue.', manualDelay: 'Manual delay', resetDelay: 'Reset to 0', reset: 'Reset', subtitlesEarlier: 'Show subtitles 0.5s earlier', subtitlesLater: 'Show subtitles 0.5s later', delayHint: '− earlier if subtitles lag · + later if they are ahead', chooseAnotherSource: 'Choose Another Source', loadingVideo: 'Loading video…', fetchingStream: 'Fetching the stream; this can take a few seconds', findingAnotherSource: 'Finding another working source…', switchingSource: 'Switching server source…',
+    tryingAudioSource: 'Trying {{lang}} audio ({{current}}/{{total}})…',
+    dubFallbackWithSubtitles: 'No active {{lang}} audio source found — playing original audio with {{lang}} subtitles enabled.',
+    dubUnavailableRestored: 'No active {{lang}} audio source found — continuing current playback.',
+    sourceFailedRestored: 'Selected server failed to load — restored the previous working source.',
   },
   downloads: {
+    actionFailed: 'The download action failed. Try again.',
+    folderError: 'Couldn’t open the downloads folder.',
+    confirmDelete: 'Delete {{title}} and its downloaded files?',
     retained: 'Saved until you remove it',
     retentionPolicy: 'Completed downloads stay until you choose Remove. Unfinished downloads are cleaned up 30 days after they were added.',
     title: 'Downloads',
@@ -248,6 +270,7 @@ const enUS = {
     addedOn: 'Added {{date}}',
   },
   providers: {
+    empty: 'No providers are available.',
     title: 'Stream Providers',
     description: 'Enable or disable local stream sources.',
     enabled: 'Enabled',
@@ -262,6 +285,7 @@ const enUS = {
     note: 'Stream extraction opens a hidden browser window to load the provider and locate its video URL. Streams are usually found within 10–20 seconds.',
   },
   settings: {
+    preferencesLoadError: 'Couldn’t load playback preferences.',
     title: 'Settings',
     description: 'Manage local preferences, privacy, downloads, and API configuration.',
     preferences: 'Preferences',
@@ -308,6 +332,7 @@ const enUS = {
     changelog: 'Changelog', changelogDescription: 'What changed in every KokoMovie release', feedbackDescription: 'Submit securely through GitHub Issues', githubPrivacy: 'GitHub will open in your browser for review and submission. KokoMovie never receives your GitHub password or stores an access token.', category: 'Category', feedbackTitle: 'Title', titlePlaceholder: 'Briefly describe your feedback', details: 'Details', detailsPlaceholder: 'What happened, what did you expect, and how could KokoMovie improve?', reviewGithub: 'Review on GitHub', feedbackCompleted: 'Your feedback was completed', documentedVersion: 'Documented in changelog v{{version}}', viewResolution: 'View resolution', dismiss: 'Dismiss', kind: { bug: 'Bug', feature: 'Feature', improvement: 'Improvement', other: 'Other' },
   },
   updates: {
+    installError: 'Couldn’t restart to install the update. Try again.',
     available: 'Update available',
     downloaded: 'Update ready to install',
     install: 'Install and restart',

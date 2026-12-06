@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { isolatedCredentials } from './isolated-credentials'
 
 // Real built renderer/main, deterministic catalog only. Never exercises provider playback.
@@ -30,6 +30,10 @@ test.beforeAll(async () => {
       return new Response(svg, { headers: { 'content-type': 'image/svg+xml' } })
     })
     ipcMain.handle('tmdb:request', async (_event, input: { path: string; params: Record<string, string> }) => {
+      if (input.path === '/trending/movie/week' && process.env.KOKOMOVIE_HOLD_MOVIES === '1') {
+        process.env.KOKOMOVIE_MOVIES_PENDING = '1'
+        while (process.env.KOKOMOVIE_HOLD_MOVIES === '1') await new Promise(resolve => setTimeout(resolve, 20))
+      }
       const number = Number(input.params.page ?? 1)
       const tv = /\/(?:tv|trending\/tv|discover\/tv|search\/tv)(?:\/|$)/.test(input.path)
       const items = Array.from({ length: 8 }, (_, i) => ({ id: number * 100 + i, ...(tv ? { name: `Fixture Series ${number}-${i + 1}` } : { title: `Fixture Movie ${number}-${i + 1}` }), overview: 'A deterministic catalog fixture for desktop layout verification.', poster_path: `/poster-${number}-${i}.jpg`, backdrop_path: `/backdrop-${number}-${i}.jpg`, release_date: '2026-01-01', first_air_date: '2026-01-01', vote_average: 8.1, media_type: tv ? 'tv' : 'movie', original_language: 'en', runtime: 110 }))
@@ -73,14 +77,38 @@ async function screenshot(name: string, width = 1440, height = 900) {
 
 test('desktop navigation, URL search state, library and translated settings', async () => {
   const nav = page.locator('.km-primary-nav')
-  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  const home = page.getByRole('link', { name: 'Home', exact: true })
+  await expect(home).toHaveAttribute('aria-current', 'page')
+  await expect(home.locator('img')).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Library', exact: true })).toBeVisible()
+  await expect(page.locator('.km-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(page.locator('body')).toHaveCSS('font-family', '"Space Grotesk", system-ui, sans-serif')
+  await expect.poll(() => page.evaluate(async () => {
+    await document.fonts.ready
+    return Array.from(document.fonts).some(font => font.family.includes('Space Grotesk') && font.status === 'loaded')
+  })).toBe(true)
+  await expect(page.locator('.km-header-search-trigger kbd')).toHaveCount(0)
   await expect(page.getByRole('searchbox')).toHaveCount(0)
   await expect(page.getByText('Fixture Movie 1-1').first()).toBeVisible()
+  const hero = page.locator('.km-hero')
+  await expect(hero.getByRole('button', { name: 'Play', exact: true })).toHaveCSS('background-color', 'rgb(182, 155, 255)')
+  await expect(hero.getByText('★ 8.1', { exact: true })).toHaveCSS('color', 'rgb(255, 210, 148)')
+  await expect(page.getByRole('heading', { name: 'Trending Now', exact: true })).toHaveCSS('color', 'rgb(244, 156, 231)')
+  const save = hero.getByRole('button', { name: 'Add to My List', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  const unsave = hero.getByRole('button', { name: 'Remove from My List', exact: true })
+  await expect(unsave).toBeEnabled()
+  await expect.poll(() => page.evaluate(async () => (await window.electronAPI?.watchlistHas('00000001-0000-4000-8000-000000000064'))?.inWatchlist)).toBe(true)
+  await unsave.click()
+  await expect(save).toBeEnabled()
   await screenshot('home')
   await screenshot('home', 1024, 768)
-  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toBeHidden()
+  await expect(nav).toBeHidden()
   await page.getByRole('button', { name: 'Library and tools', exact: true }).click()
-  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Home', exact: true })).toBeVisible()
+  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Home', exact: true })).toHaveCount(0)
+  await expect(home).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Library and tools', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'More Info', exact: true }).click()
@@ -115,12 +143,12 @@ test('desktop navigation, URL search state, library and translated settings', as
   await search.fill('fixture stars')
   await expect(page).not.toHaveURL(/page=2/)
   await expect(page).toHaveURL(/type=movie/)
-  await library('My Library')
+  await library('Library')
   await expect(page.getByRole('heading', { name: 'My Library', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'My List', exact: true }).click()
   await expect(page).toHaveURL(/history\?tab=list/)
   await page.getByRole('button', { name: 'Library and tools', exact: true }).click()
-  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'My Library', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Library', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.locator('.km-menu-panel').getByRole('link', { name: /^(My List|Viewing History)$/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Library and tools', exact: true })).toBeFocused()
@@ -149,27 +177,57 @@ test('desktop navigation, URL search state, library and translated settings', as
   await screenshot('continue-saved', 1024, 768)
   await primary('Home')
   await expect(page.getByRole('heading', { name: 'My List', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: 'Continue Watching', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Continue Watching', exact: true })).toHaveCSS('color', 'rgb(111, 214, 255)')
   const landscape = page.locator('.km-content-card--landscape').first()
   expect(await landscape.evaluate(element => (element as HTMLElement).offsetWidth)).toBeLessThanOrEqual(360)
   const landscapeSize = await landscape.locator('.km-card-artwork').evaluate(element => ({ width: (element as HTMLElement).offsetWidth, height: (element as HTMLElement).offsetHeight }))
   expect(landscapeSize.width / landscapeSize.height).toBeCloseTo(16 / 9, 1)
   await screenshot('home-saved')
   await screenshot('home-saved', 1024, 768)
-  await screenshot('home-library')
-  await page.getByRole('heading', { name: 'Continue Watching', exact: true }).scrollIntoViewIfNeeded()
-  await page.screenshot({ path: join(visual, 'home-library-1440.png'), animations: 'disabled' })
+  await screenshot('home-library', 1440, 1350)
   for (const [name, route] of [['Downloads', 'downloads'], ['Providers', 'providers'], ['Settings', 'settings']]) {
     await library(name)
     await expect(page).toHaveURL(new RegExp(route))
     await screenshot(route)
     await screenshot(route, 1024, 768)
   }
+  const settingsTabs = page.locator('.km-notch-track')
+  const settingsIndicator = settingsTabs.locator('.km-notch-indicator')
+  await settingsTabs.getByRole('button', { name: 'Library', exact: true }).click()
+  await expect.poll(() => settingsIndicator.evaluate(el => el.getAnimations().some(a => a.playState === 'running')), { intervals: [25, 50, 75] }).toBe(true)
+  await expect(settingsTabs.getByRole('button', { name: 'Library', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await settingsTabs.getByRole('button', { name: 'Preferences', exact: true }).click()
+  await expect(settingsTabs.getByRole('button', { name: 'Preferences', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => settingsTabs.evaluate(track => {
+    const ind = track.querySelector('.km-notch-indicator')!.getBoundingClientRect()
+    const btn = track.querySelector('button[aria-pressed="true"]')!.getBoundingClientRect()
+    return Math.abs(ind.left - btn.left)
+  })).toBeLessThan(2)
   await page.locator('button[role=combobox]').click()
   await page.getByRole('option', { name: 'Español', exact: true }).click()
   await page.getByRole('button', { name: 'Biblioteca y herramientas', exact: true }).click()
-  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Mi biblioteca', exact: true })).toBeVisible()
+  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Biblioteca', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
+  await screenshot('settings-es-wide', 2313, 1253)
+  const settings = page.locator('.km-settings-preferences')
+  const cards = await settings.locator(':scope > section').evaluateAll(sections => sections.map(section => {
+    const { top, bottom, left, right, width } = section.getBoundingClientRect()
+    return { top, bottom, left, right, width }
+  }))
+  expect(cards).toHaveLength(5)
+  for (const [left, right] of [[cards[0]!, cards[1]!], [cards[3]!, cards[4]!]]) {
+    expect(left.top).toBeCloseTo(right.top, 1)
+    expect(left.bottom).toBeCloseTo(right.bottom, 1)
+    expect(left.width).toBeCloseTo(right.width, 1)
+  }
+  expect(cards[2]!.left).toBeCloseTo(cards[0]!.left, 1)
+  expect(cards[2]!.right).toBeCloseTo(cards[1]!.right, 1)
+  const settingsCenter = await settings.evaluate(element => {
+    const { left, right } = element.getBoundingClientRect()
+    const main = document.getElementById('km-scroll-area')!
+    return { grid: (left + right) / 2, page: main.getBoundingClientRect().left + main.clientWidth / 2 }
+  })
+  expect(settingsCenter.grid).toBeCloseTo(settingsCenter.page, 0)
   await screenshot('settings-es')
   await screenshot('settings-es', 1024, 768)
   await primary('Películas')
@@ -180,7 +238,7 @@ test('desktop navigation, URL search state, library and translated settings', as
   await page.locator('button[role=combobox]').click()
   await page.getByRole('option', { name: 'Français', exact: true }).click()
   await page.getByRole('button', { name: 'Bibliothèque et outils', exact: true }).click()
-  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Ma bibliothèque', exact: true })).toBeVisible()
+  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'Bibliothèque', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await screenshot('settings-fr')
   await screenshot('settings-fr', 1024, 768)
@@ -193,8 +251,10 @@ test('desktop navigation, URL search state, library and translated settings', as
   await page.getByRole('option', { name: 'English', exact: true }).click()
   await screenshot('settings-en')
   await page.getByRole('button', { name: 'Library and tools', exact: true }).click()
-  await expect(page.locator('.km-menu-panel').getByRole('link', { name: 'My Library', exact: true })).toBeVisible()
+  const compactLibrary = page.locator('.km-menu-panel').getByRole('link', { name: 'Library', exact: true })
+  await expect(compactLibrary).toBeHidden()
   await screenshot('library-menu', 1024, 768)
+  await expect(compactLibrary).toBeVisible()
   await page.keyboard.press('Escape')
   const beforeShortcut = page.url()
   await page.keyboard.press('Control+k')
@@ -212,26 +272,88 @@ async function library(name: string) {
 }
 
 async function primary(name: string) {
+  if (name === 'Home') {
+    await page.getByRole('link', { name, exact: true }).click()
+    return
+  }
   const link = page.locator('.km-primary-nav').getByRole('link', { name, exact: true })
   if (await link.isVisible()) await link.click()
   else await library(name)
 }
 
+test('desktop startup and destination feedback do not wait for catalog data', async () => {
+  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1440, 900))
+  await primary('Home')
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { configurable: true, value: false }))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(nav).toBeVisible({ timeout: 3500 })
+  await application.evaluate(() => { process.env.KOKOMOVIE_HOLD_MOVIES = '1' })
+
+  async function activate(name: string) {
+    const link = nav.getByRole('link', { name, exact: true })
+    const elapsed = await link.evaluate(async (element) => {
+      const anchor = element as HTMLAnchorElement
+      const href = anchor.getAttribute('href')
+      const started = performance.now()
+      anchor.click()
+      while (performance.now() - started < 1000) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        if (document.querySelector('.km-primary-nav a[aria-current="page"]')?.getAttribute('href') === href) {
+          return performance.now() - started
+        }
+      }
+      return Infinity
+    })
+    expect(elapsed, `click to visible ${name} selection`).toBeLessThan(300)
+    await expect(link).toBeVisible()
+    await expect(page.getByTestId('km-intro-palm')).toHaveCount(0)
+  }
+
+  try {
+    const movies = nav.getByRole('link', { name: 'Movies', exact: true })
+    await movies.hover()
+    await expect.poll(() => application.evaluate(() => process.env.KOKOMOVIE_MOVIES_PENDING)).toBe('1')
+    await expect(page).toHaveURL(/#\/browse$/)
+    await activate('Movies')
+    await expect(page.locator('.km-skeleton').first()).toBeVisible()
+    await activate('Series')
+    await activate('Library')
+    await application.evaluate(() => { delete process.env.KOKOMOVIE_HOLD_MOVIES })
+    await activate('Movies')
+    await expect(page.getByRole('button', { name: 'More Info', exact: true })).toBeVisible()
+  } finally {
+    await application.evaluate(() => {
+      delete process.env.KOKOMOVIE_HOLD_MOVIES
+      delete process.env.KOKOMOVIE_MOVIES_PENDING
+    })
+    await primary('Home')
+  }
+})
+
 test('featured movies and selected series retain genre and keyboard season navigation', async () => {
+  const primaryIndicator = page.locator('.km-primary-nav .km-navigation-indicator')
+  const genreIndicator = page.locator('.km-genre-navigation .km-navigation-indicator')
   await screenshot('catalog-start')
   await primary('Movies')
   await expect(page.getByRole('button', { name: 'More Info', exact: true })).toBeVisible()
+  await expectIndicatorAligned(primaryIndicator)
   await screenshot('movies-featured')
   await screenshot('movies-featured', 1024, 768)
   const action = page.getByRole('link', { name: 'Action', exact: true })
   await action.click()
+  await expect.poll(() => genreIndicator.evaluate(element => element.getAnimations().some(animation => animation.playState === 'running')), { intervals: [25, 50, 75] }).toBe(true)
   await expect(page).toHaveURL(/movies.*genre=action/)
   await expect(action).toHaveAttribute('aria-current', 'page')
+  await expectIndicatorAligned(genreIndicator)
   await screenshot('movies-action')
   await primary('Movies')
   await expect(page).not.toHaveURL(/genre=/)
   await expect(page.getByRole('button', { name: 'More Info', exact: true })).toBeVisible()
   await primary('Series')
+  await expect.poll(() => primaryIndicator.evaluate(element => element.getAnimations().some(animation => animation.playState === 'running')), { intervals: [25, 50, 75] }).toBe(true)
+  await expectIndicatorAligned(primaryIndicator)
   await page.getByRole('button', { name: 'View episodes', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Fixture Series 1-1', exact: true })).toBeVisible()
   const tabs = page.getByRole('tab')
@@ -239,11 +361,11 @@ test('featured movies and selected series retain genre and keyboard season navig
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('button', { name: 'Fixture Episode 1-1', exact: true })).toBeVisible()
   await screenshot('series-selected')
-  await episodeGeometry(4)
+  await episodeGeometry()
   await screenshot('series-selected', 1152, 820)
-  await episodeGeometry(3)
+  await episodeGeometry()
   await screenshot('series-selected', 1024, 768)
-  await episodeGeometry(2)
+  await episodeGeometry()
   await tabs.nth(0).focus()
   await page.keyboard.press('ArrowRight')
   await expect(tabs.nth(1)).toBeFocused()
@@ -262,11 +384,27 @@ test('featured movies and selected series retain genre and keyboard season navig
   await expect(page.getByRole('button', { name: 'Fixture Episode 1-1', exact: true })).toBeVisible()
 })
 
-async function episodeGeometry(columns: number) {
+async function expectIndicatorAligned(indicator: Locator) {
+  await expect(indicator).toBeVisible()
+  await expect.poll(() => indicator.evaluate(element => {
+    const target = element.parentElement!.querySelector('a[aria-current="page"]')!.getBoundingClientRect()
+    const bar = element.getBoundingClientRect()
+    return Math.max(Math.abs(target.left - bar.left), Math.abs(target.width - bar.width))
+  })).toBeLessThan(1.1)
+}
+
+async function episodeGeometry() {
   const cards = page.locator('.km-episode-card')
   await expect(cards).toHaveCount(4)
-  const tops = await cards.evaluateAll(elements => elements.map(element => (element as HTMLElement).offsetTop))
-  expect(tops.filter(top => top === tops[0])).toHaveLength(columns)
+  const rows = await cards.evaluateAll(elements => elements.map(element => {
+    const { top, bottom, left, width } = element.getBoundingClientRect()
+    return { top, bottom, left, width }
+  }))
+  for (const [index, row] of rows.entries()) {
+    expect(row.left).toBeCloseTo(rows[0]!.left)
+    expect(row.width).toBeCloseTo(rows[0]!.width)
+    if (index > 0) expect(row.top).toBeGreaterThan(rows[index - 1]!.bottom)
+  }
   const size = await page.locator('.km-episode-visual').first().evaluate(element => ({ width: (element as HTMLElement).offsetWidth, height: (element as HTMLElement).offsetHeight }))
   expect(size.width / size.height).toBeCloseTo(16 / 9, 1)
 }
@@ -275,11 +413,13 @@ test('desktop motion preserves focus and honors reduced movement', async () => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await primary('Home')
   await screenshot('motion-home')
+  const background = page.locator('.km-cosmic-background')
+  await expect.poll(() => background.evaluate(element => getComputedStyle(element, '::before').animationName)).toBe('km-nebula-drift')
   await page.mouse.move(5, 80)
   const card = page.getByRole('button', { name: 'Fixture Movie 1-1', exact: true }).first()
   const artwork = card.locator('img').first()
   await card.scrollIntoViewIfNeeded()
-  const restingWidth = await artwork.evaluate(element => (element as HTMLElement).offsetWidth)
+  const restingWidth = await artwork.evaluate(element => element.getBoundingClientRect().width)
   await artwork.screenshot({ path: join(visual, 'motion-card-rest.png'), animations: 'allow' })
   await card.hover()
   await expect.poll(async () => (await artwork.evaluate(element => element.getBoundingClientRect().width)) / restingWidth).toBeGreaterThan(1.015)
@@ -289,27 +429,70 @@ test('desktop motion preserves focus and honors reduced movement', async () => {
   const toggle = page.getByRole('button', { name: 'Library and tools', exact: true })
   await toggle.click()
   const panel = page.locator('.km-menu-panel')
-  const metrics = await panel.evaluate(element => ({ menuDuration: getComputedStyle(element).animationDuration, menuAnimation: getComputedStyle(element).animationName, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches }))
+  const metrics = await panel.evaluate(element => ({ menuDuration: getComputedStyle(element).transitionDuration, menuTransition: getComputedStyle(element).transitionProperty, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches }))
+  expect(metrics.menuTransition).toBe('transform, opacity')
+  await expect.poll(() => panel.evaluate(element => parseFloat(getComputedStyle(element).transformOrigin.split(' ')[1]!))).toBe(-25)
+  await expect(panel).toHaveCSS('opacity', '1')
+  const reversal = await panel.evaluate(async element => {
+    const launcher = element.parentElement!.querySelector('button')!
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    launcher.click()
+    await frame()
+    const exit = element.getAnimations().find(animation => animation instanceof CSSTransition && animation.transitionProperty === 'opacity')
+    if (!exit) throw new Error('Expected an opacity transition on dismissal')
+    exit.pause()
+    exit.currentTime = 70
+    const before = Number(getComputedStyle(element).opacity)
+    launcher.click()
+    await frame()
+    return { before, after: Number(getComputedStyle(element).opacity), connected: element.isConnected }
+  })
+  expect(reversal.connected).toBe(true)
+  expect(reversal.before).toBeGreaterThan(0)
+  expect(reversal.before).toBeLessThan(1)
+  expect(reversal.after).toBeGreaterThanOrEqual(reversal.before - .1)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(panel).toHaveCSS('opacity', '1')
   await panel.screenshot({ path: join(visual, 'motion-menu-open.png'), animations: 'allow' })
   await page.keyboard.press('Escape')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(toggle).toBeFocused()
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect.poll(() => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
+  await expect.poll(() => background.evaluate(element => getComputedStyle(element, '::before').animationName)).toBe('none')
   await expect.poll(() => page.locator('.km-route-content').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
   await card.hover()
   await expect.poll(async () => (await artwork.evaluate(element => element.getBoundingClientRect().width)) / restingWidth).toBeCloseTo(1, 3)
   await artwork.screenshot({ path: join(visual, 'motion-card-reduced.png'), animations: 'allow' })
-  const arrow = page.locator('.km-content-row').first().getByRole('button', { name: /Previous$/ })
-  const arrowTop = await arrow.evaluate(element => element.getBoundingClientRect().top)
+  const trending = page.locator('.km-content-row').filter({ has: page.getByRole('heading', { name: 'Trending Now', exact: true }) })
+  await expect(trending.getByRole('button', { name: 'Trending Now: Previous', exact: true })).toHaveCount(0)
+  const arrow = trending.getByRole('button', { name: 'Trending Now: Next', exact: true })
+  await expect(arrow).toBeVisible()
+  await arrow.scrollIntoViewIfNeeded()
+  const relativeTop = () => arrow.evaluate(element => element.getBoundingClientRect().top - element.parentElement!.getBoundingClientRect().top)
+  const arrowTop = await relativeTop()
   await arrow.hover()
-  await expect.poll(() => arrow.evaluate(element => element.getBoundingClientRect().top)).toBeCloseTo(arrowTop, 2)
+  await expect.poll(relativeTop).toBeCloseTo(arrowTop, 2)
   await toggle.click()
-  await expect.poll(() => panel.evaluate(element => getComputedStyle(element).animationName)).toBe('none')
+  await expect(panel).toHaveCSS('transition-duration', '0s')
   await page.keyboard.press('Escape')
   await expect(toggle).toBeFocused()
   await writeFile(join(visual, 'hbo-motion-metrics.json'), JSON.stringify({ ...metrics, restingWidth, hoveredWidth, hoverScale: hoveredWidth / restingWidth, reducedRouteAnimation: 'none', reducedHoverScale: await artwork.evaluate(element => element.getBoundingClientRect().width) / restingWidth }, null, 2))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  const arrowViewportTop = await arrow.evaluate(element => element.getBoundingClientRect().top)
+  const arrowBox = (await arrow.boundingBox())!
+  await page.mouse.move(arrowBox.x + arrowBox.width / 2, arrowBox.y + arrowBox.height * 0.25)
+  await page.mouse.down()
+  const pressedTop = await arrow.evaluate(element => element.getBoundingClientRect().top)
+  expect(Math.abs(pressedTop - arrowViewportTop)).toBeLessThan(2)
+  await page.mouse.up()
+  await expect.poll(() => trending.locator('.km-row-track').evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+  const prevArrow = trending.getByRole('button', { name: 'Trending Now: Previous', exact: true })
+  await expect(prevArrow).toBeVisible()
+  const prevBox = (await prevArrow.boundingBox())!
+  await page.mouse.click(prevBox.x + prevBox.width / 2, prevBox.y + prevBox.height * 0.25)
+  await expect.poll(() => trending.locator('.km-row-track').evaluate(element => element.scrollLeft)).toBe(0)
 })
 
 test('catalog without a featured hero keeps local records and genres below the topbar', async () => {

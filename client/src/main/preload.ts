@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getFirstStream: (req: {
     imdbId?: string; tmdbId?: number; type: 'movie' | 'tv'; season?: number; episode?: number; title?: string; audioLang?: string
   }, searchId?: string) => ipcRenderer.invoke('providers:getFirstStream', req, searchId),
+  cancelStreamSearch: (searchId?: string) => ipcRenderer.invoke('providers:cancelSearch', searchId),
   // Background-collected alternative sources for a getFirstStream call, correlated by
   // searchId. Fires after the caller has already received the first playable stream so
   // playback can start fast while the source-switcher fills in.
@@ -150,4 +151,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
     imdbId?: string; tmdbId?: number; type: 'movie' | 'tv'; season?: number; episode?: number; title?: string
   }) => ipcRenderer.invoke('torrent:get-streams', req),
   torrentResolve: (magnet: string, audioLang?: string) => ipcRenderer.invoke('torrent:resolve', magnet, audioLang),
+  cancelTorrentResolve: () => ipcRenderer.invoke('torrent:cancel-resolve'),
 })

@@ -1,43 +1,56 @@
+import { useEffect, useRef } from 'react'
+
 interface ToggleSwitchProps {
-  /** Current on/off state. */
   checked: boolean
-  /** Called with the *next* value when the user toggles it. */
   onChange: (next: boolean) => void
   disabled?: boolean
-  /** Accessible name, used as `aria-label` when there's no associated visible label. */
   label?: string
   id?: string
+  role?: 'switch' | 'button'
 }
 
-/**
- * Accessible toggle / switch.
- *
- * - Proper `role="switch"` + `aria-checked` (a screen reader announces "on/off", not just
- *   "pressed"), an `aria-label`, and a `disabled` state.
- * - Keyboard operable for free: it's a native <button>, so Space/Enter toggle it, and it
- *   shows a focus-visible ring.
- * - Smooth Tailwind transitions on both the background colour and the sliding knob.
- */
-export function ToggleSwitch({ checked, onChange, disabled = false, label, id }: ToggleSwitchProps) {
+export function ToggleSwitch({
+  checked,
+  onChange,
+  disabled = false,
+  label,
+  id,
+  role = 'switch',
+}: ToggleSwitchProps) {
+  const thumbRef = useRef<HTMLSpanElement>(null)
+  const previousChecked = useRef(checked)
+
+  useEffect(() => {
+    if (previousChecked.current === checked) return
+    previousChecked.current = checked
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const fromX = checked ? '0px' : '22px'
+    const toX = checked ? '22px' : '0px'
+    const animation = thumbRef.current?.animate?.(
+      [
+        { transform: `translate3d(${fromX}, 0, 0) scale(1)` },
+        { transform: 'translate3d(11px, 0, 0) scale(1.22, 0.84)', offset: 0.45 },
+        { transform: `translate3d(${toX}, 0, 0) scale(1)` },
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.22, 1.18, 0.36, 1)' },
+    )
+    return () => animation?.cancel()
+  }, [checked])
+
   return (
     <button
       type="button"
-      role="switch"
+      role={role}
       id={id}
-      aria-checked={checked}
+      aria-checked={role === 'switch' ? checked : undefined}
+      aria-pressed={role === 'button' ? checked : undefined}
       aria-label={label}
       disabled={disabled}
+      data-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors duration-300 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-km-bg disabled:cursor-not-allowed disabled:opacity-40 ${
-        checked ? 'bg-km-accent' : 'bg-white/20'
-      }`}
+      className="km-switch focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 focus-visible:ring-offset-km-bg disabled:cursor-not-allowed disabled:opacity-40"
     >
-      <span
-        aria-hidden="true"
-        className={`absolute left-0.5 inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-300 ease-out ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`}
-      />
+      <span ref={thumbRef} aria-hidden="true" className="km-switch-thumb" />
     </button>
   )
 }

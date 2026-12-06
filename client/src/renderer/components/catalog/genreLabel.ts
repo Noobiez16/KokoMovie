@@ -11,3 +11,10 @@ export function genreLabel(slug: string, suppliedName: string, t: TFunction): st
   const key = genreKeys[slug]
   return key ? t(`catalog.genres.${key}`) : suppliedName
 }
+
+/** Resolve the heading for a category or trending collection view. */
+export function categoryTitle(genre: string | undefined, collection: string | undefined, t: TFunction): string {
+  if (collection) return t('catalog.trending')
+  const slug = genre ?? ''
+  return genreLabel(slug, slug.charAt(0).toUpperCase() + slug.slice(1).replace('-', ' '), t)
+}

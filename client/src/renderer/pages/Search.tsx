@@ -52,11 +52,11 @@ export function SearchPage() {
   }
   return <AppLayout><div className="km-page km-search-page">
     <button type="button" className="km-button-secondary mb-5" onClick={() => navigate(-1)}>{t('common.back')}</button>
-    <PageHeader title={t('ui.searchTitle')} description={t('ui.searchDescription')} eyebrow={t('nav.discover')} />
+    <PageHeader title={t('ui.searchTitle')} />
     <GlobalSearch />
     <div className="mb-8 flex flex-wrap gap-2" aria-label={t('ui.searchTitle')}>
       {([[undefined, 'ui.allTitles'], ['movie', 'nav.movies'], ['series', 'nav.series']] as const).map(([value, label]) =>
-        <button key={label} type="button" aria-pressed={type === value} onClick={() => update({ type: value })} className={'rounded-lg border px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 ' + (type === value ? 'border-violet-500/40 bg-violet-500/20 text-violet-100' : 'border-km-border bg-km-surface text-purple-100/70 hover:text-white')}>{t(label)}</button>)}
+        <button key={label} type="button" aria-pressed={type === value} onClick={() => update({ type: value })} className={'rounded-full border-0 px-4 py-2 text-sm font-medium ' + (type === value ? 'km-btn-primary' : 'km-btn-ghost bg-white/[0.04]')}>{t(label)}</button>)}
     </div>
     {query.length < 2 && <EmptyState title={t('catalog.searchPrompt')} description={t('ui.searchMinimum')} />}
     {query.length >= 2 && (search.isFetching || query !== debouncedQuery) && <p role="status" className="py-12 text-purple-100/70">{t('common.loading')}</p>}

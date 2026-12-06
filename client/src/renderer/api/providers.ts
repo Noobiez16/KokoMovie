@@ -5,6 +5,7 @@ export const providersApi = {
   toggle: (id: string, enabled: boolean) => window.electronAPI!.toggleProvider(id, enabled),
   getStream: (providerId: string, req: StreamRequest) => window.electronAPI!.getStream(providerId, req),
   getFirstStream: (req: StreamRequest, searchId?: string) => window.electronAPI!.getFirstStream(req, searchId),
+  cancelSearch: (searchId?: string) => window.electronAPI?.cancelStreamSearch?.(searchId) ?? Promise.resolve({ ok: false }),
   onStreamsCollected: (
     callback: (payload: { searchId: string; allStreams: ProviderResult[]; sourceStatuses?: ProviderSourceStatus[] }) => void
   ) => window.electronAPI!.onStreamsCollected(callback),
@@ -22,4 +23,5 @@ export const torrentApi = {
       ? { ...result, error: i18n.t('player.torrentCapacityBusy') }
       : result
   },
+  cancelResolve: () => window.electronAPI?.cancelTorrentResolve?.() ?? Promise.resolve({ ok: false }),
 }

@@ -23,8 +23,11 @@ function Probe() {
 }
 function mount(path = '/browse') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><AppLayout>{path === '/search' && <GlobalSearch />}<button>Outside</button><Probe /></AppLayout></MemoryRouter></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><AppLayout><SearchRoute /><button>Outside</button><Probe /></AppLayout></MemoryRouter></QueryClientProvider>)
   return { client, unmount: view.unmount }
+}
+function SearchRoute() {
+  return useLocation().pathname === '/search' ? <GlobalSearch /> : null
 }
 async function open() { await userEvent.click(screen.getByRole('button', { name: 'nav.search' })); return screen.getByRole('combobox') }
 beforeEach(() => {
@@ -68,7 +71,7 @@ describe('inline header search', () => {
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['preferences', 'local'] })
       await client.invalidateQueries({ queryKey: ['search', 'header'] })
-      vi.advanceTimersByTime(159)
+      vi.advanceTimersByTime(139)
     })
     expect(document.querySelector('[data-header-search]')).toBe(input)
     expect(userApi.getPreferences).toHaveBeenCalledTimes(1)
@@ -186,6 +189,36 @@ describe('inline header search', () => {
     input = await open(); await userEvent.tab()
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'ui.libraryMenu' }))
+  })
+  it('opens the full results from Enter without a highlighted suggestion', async () => {
+    mount()
+    const input = await open()
+    fireEvent.change(input, { target: { value: '  Alien & Aliens  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const fullSearch = screen.getByRole('searchbox')
+    expect((fullSearch as HTMLInputElement).value).toBe('Alien & Aliens')
+    expect(document.activeElement).toBe(fullSearch)
+  })
+  it('reaches the full results action by tabbing from the inline input', async () => {
+    mount()
+    const input = await open()
+    fireEvent.change(input, { target: { value: 'title' } })
+    await screen.findByRole('option')
+    await userEvent.tab()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'ui.viewSearchResults' }))
+    await userEvent.keyboard('{Enter}')
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('title')
+  })
+  it('returns to the catalog when leaving a submitted query on the results page', async () => {
+    mount()
+    const input = await open()
+    fireEvent.change(input, { target: { value: 'Alien' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const fullSearch = screen.getByRole('searchbox')
+    fireEvent.change(fullSearch, { target: { value: 'Aliens' } })
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByTestId('location').textContent).toContain('"/browse"')
   })
   it('closes the library panel when the search shortcut moves focus into inline search', async () => {
     mount(); const menu = screen.getByRole('button', { name: 'ui.libraryMenu' })

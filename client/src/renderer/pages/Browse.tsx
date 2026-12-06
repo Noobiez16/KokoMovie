@@ -1,10 +1,11 @@
-import { genreLabel } from '../components/catalog/genreLabel'
+import { categoryTitle, genreLabel } from '../components/catalog/genreLabel'
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSettingsStore } from '../store/settings'
 import { catalogApi, type ContentSummary } from '../api/catalog'
+import { catalogHomeOptions } from '../api/navigationQueries'
 import { playbackApi } from '../api/playback'
 import { AppLayout } from '../components/layout/AppLayout'
 import { HeroBanner } from '../components/catalog/HeroBanner'
@@ -14,7 +15,10 @@ import { CatalogFallbackBanner } from '../components/catalog/CatalogFallbackBann
 import { CategoryPagination, scrollCatalogToTop } from '../components/catalog/CategoryPagination'
 import { PageHeader } from '../components/ui/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
+import { CatalogHeroSkeleton, CatalogRowSkeleton, CatalogGridSkeleton } from '../components/ui/Skeleton'
 import { ApiKeyRequired } from '../components/catalog/ApiKeyRequired'
+import { Icon } from '../components/ui/Icon'
+import { useWatchlistItem } from '../hooks/useWatchlistItem'
 
 export function BrowsePage() {
   const { t } = useTranslation()
@@ -50,17 +54,15 @@ export function BrowsePage() {
   const profileId = 'local'
 
   const { data, isLoading, isError, refetch: refetchHome } = useQuery({
-    queryKey: ['home', profileId, tmdbApiKey],
-    queryFn: () => catalogApi.getHome({}, profileId),
-    staleTime: 5 * 60 * 1000,
-    enabled: !isCategory,
+    ...catalogHomeOptions(profileId, tmdbApiKey),
+    enabled: !isCategory && !!tmdbApiKey,
   })
 
   const { data: genreData, isLoading: isGenreLoading, isError: isGenreError, refetch: refetchGenre } = useQuery({
     queryKey: ['browse-genre', profileId, genre, collection, page, tmdbApiKey],
     queryFn: () => catalogApi.browse({ genre, ...(collection ? { collection } : {}), limit: 80, page }, profileId),
     staleTime: 5 * 60 * 1000,
-    enabled: isCategory,
+    enabled: isCategory && !!tmdbApiKey,
   })
 
   const { data: cwData, isLoading: isCwLoading } = useQuery({
@@ -71,6 +73,8 @@ export function BrowsePage() {
   })
 
   const queryClient = useQueryClient()
+  const featured = data?.data?.featured
+  const { watchlist, mutation: saveFeatured, inWatchlist, isCurrentMutation } = useWatchlistItem(isCategory ? undefined : featured?.id, profileId)
 
   // Remove a title from the resume row: drop it from the UI immediately (optimistic), then
   // cascade-delete its in-progress records so it also leaves Viewing History's In-Progress.
@@ -96,8 +100,8 @@ export function BrowsePage() {
     if (isGenreLoading) {
       return (
         <AppLayout>
-          <div className="min-h-screen flex items-center justify-center">
-            <div className="w-10 h-10 border-2 border-purple-500/10 border-t-km-accent rounded-full animate-spin" />
+          <div className="px-6 lg:px-10 py-7">
+            <CatalogGridSkeleton count={12} ariaLabel={t('common.loading')} />
           </div>
         </AppLayout>
       )
@@ -113,27 +117,27 @@ export function BrowsePage() {
 
     const items = [...new Map((genreData?.data ?? []).map((i) => [i.id, i])).values()]
     const totalPages = genreData?.meta?.pagination?.pages ?? 1
-    const genreTitle = collection ? t('catalog.trending') : genreLabel(genre!, genre!.charAt(0).toUpperCase() + genre!.slice(1).replace('-', ' '), t)
+    const genreTitle = categoryTitle(genre, collection, t)
 
     return (
       <AppLayout>
-        <div className="px-6 lg:px-10 py-7 animate-fade-in">
+        <div className="px-6 lg:px-10 py-7 animate-fade-in motion-reduce:animate-none">
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => navigate('/browse')}
-                className="p-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-purple-300 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-km-accent"
+                className="km-button-secondary !p-2 rounded-xl border-0 text-purple-200 hover:text-white"
                 title={t('catalog.backHome')}
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                   <path d="M15 19l-7-7 7-7" />
                 </svg>
               </button>
-              <PageHeader title={genreTitle} eyebrow={t('catalog.homeCategory')} />
+              <PageHeader title={genreTitle} />
             </div>
 
             {totalPages > 1 && (
-              <span className="text-sm text-purple-300/50 font-medium">{t('catalog.pageLabel', { page, total: totalPages })}</span>
+              <span className="text-xs px-3 py-1 rounded-full border-0 bg-purple-500/10 text-purple-200/75 font-medium">{t('catalog.pageLabel', { page, total: totalPages })}</span>
             )}
           </div>
 
@@ -156,12 +160,13 @@ export function BrowsePage() {
 
   if (isLoading) {
     return (
-      <AppLayout><div className="min-h-[60vh] bg-km-bg flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-10 h-10 border-2 border-purple-500/10 border-t-km-accent rounded-full animate-spin" />
-          <p className="text-purple-200/65 text-sm font-medium tracking-wide">{t('common.loading')}</p>
+      <AppLayout>
+        <div className="bg-km-bg min-h-screen pb-12 space-y-8">
+          <CatalogHeroSkeleton />
+          <CatalogRowSkeleton count={6} />
+          <CatalogRowSkeleton count={6} />
         </div>
-      </div></AppLayout>
+      </AppLayout>
     )
   }
 
@@ -175,7 +180,6 @@ export function BrowsePage() {
 
   const homeData = data?.data
   const trending: ContentSummary[] = homeData?.trending ?? []
-  const featured = homeData?.featured
 
   const cwItems = cwData?.data ?? []
   const mappedCw = cwItems.map((item) => ({
@@ -201,23 +205,40 @@ export function BrowsePage() {
   if (!hasContent) {
     return (
       <AppLayout>
-        <EmptyState title={t('catalog.noContent')} description={t('catalog.addKeyInSettings')} action={<button onClick={() => navigate('/settings')} className="rounded-xl bg-km-accent px-5 py-3 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">{t('nav.settings')}</button>} />
+        <EmptyState title={t('catalog.noContent')} description={t('catalog.addKeyInSettings')} action={<button onClick={() => navigate('/settings')} className="km-btn-primary rounded-xl px-5 py-3 text-sm font-semibold">{t('nav.settings')}</button>} />
       </AppLayout>
     )
   }
 
   return (
     <AppLayout transparentNav={!!featured}>
-      {featured && <HeroBanner content={featured} />}
+      {featured && <HeroBanner content={featured} action={
+        <button
+          type="button"
+          className="km-button-secondary size-10 !p-0 disabled:opacity-50"
+          aria-pressed={inWatchlist}
+          aria-label={inWatchlist ? t('detail.removeFromList') : t('detail.addToList')}
+          title={inWatchlist ? t('detail.removeFromList') : t('detail.addToList')}
+          disabled={(!watchlist.data && !watchlist.isError) || watchlist.isFetching || (isCurrentMutation && saveFeatured.isPending)}
+          onClick={() => {
+            if (!watchlist.data) void watchlist.refetch()
+            else saveFeatured.mutate({ contentId: featured.id, type: featured.type, add: !inWatchlist })
+          }}
+        >
+          <Icon name="list" className={inWatchlist ? 'size-4 fill-current text-[var(--km-accent-hover)]' : 'size-4'} />
+        </button>
+      } status={isCurrentMutation && saveFeatured.isError ? t('detail.watchlistSaveError') : undefined} />}
 
       <CatalogFallbackBanner source={data?.meta?.source} />
 
-      <div className="pt-6 pb-12 animate-fade-in">
+      <div className="km-home-catalog pb-12 animate-fade-in motion-reduce:animate-none">
         {mappedCw.length > 0 && (
           <ContentRow
             title={t('catalog.continueWatching')}
             items={mappedCw}
+            accent="resume"
             variant="landscape"
+            size="lg"
             onRemove={handleRemoveFromHistory}
           />
         )}
@@ -228,6 +249,8 @@ export function BrowsePage() {
           <ContentRow
             title={t('catalog.trending')}
             items={trending}
+            accent="trending"
+            variant="landscape"
             onViewAll={() => navigate('/browse?collection=trending')}
           />
         )}

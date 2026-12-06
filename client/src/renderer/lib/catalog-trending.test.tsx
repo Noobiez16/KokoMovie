@@ -8,7 +8,7 @@ import { BrowsePage } from '../pages/Browse'
 import { MoviesPage } from '../pages/Movies'
 import { SeriesPage } from '../pages/Series'
 import { catalogApi } from '../api/catalog'
-const requests = vi.hoisted(() => ({ trending: vi.fn(), discoverMovie: vi.fn(), discoverTv: vi.fn() }))
+const requests = vi.hoisted(() => ({ trending: vi.fn(), discoverMovie: vi.fn(), discoverTv: vi.fn(), getMovieReleaseDates: vi.fn() }))
 vi.mock('../lib/tmdb', async (original) => ({ ...await original<any>(), createTmdbClient: () => requests }))
 vi.mock('../store/settings', () => ({ useSettingsStore: Object.assign((select: any) => select({ tmdbApiKey: 'key', tmdbKeyHydrated: true }), { getState: () => ({ tmdbApiKey: 'key' }) }) }))
 vi.mock('../i18n', () => ({ default: { language: 'en' } }))
@@ -56,6 +56,31 @@ it('batches and caps actual trending API pagination', async () => {
   expect(requests.trending.mock.calls).toEqual([['tv', 497], ['tv', 498], ['tv', 499], ['tv', 500]])
   expect(result.meta.pagination).toEqual({ page: 125, limit: 80, total: 240, pages: 3 })
   expect(requests.discoverTv).not.toHaveBeenCalled()
+})
+
+it('filters featured and genre rows with a single preference read and one certification request per title', async () => {
+  const prefsGet = vi.fn().mockResolvedValue({ maturity_rating: 'PG-13' })
+  vi.stubGlobal('electronAPI', { prefsGet })
+  const results = [
+    { id: 1, title: 'Family', media_type: 'movie', poster_path: '/family.jpg', vote_average: 7.5 },
+    { id: 2, title: 'Restricted', media_type: 'movie', poster_path: '/restricted.jpg', vote_average: 8.0 },
+  ]
+  requests.trending.mockResolvedValue({ results })
+  requests.discoverMovie.mockResolvedValue({ results })
+  requests.getMovieReleaseDates.mockImplementation(async (id) => ({
+    results: [{ iso_3166_1: 'US', release_dates: [{ certification: id === 1 ? 'PG' : 'R', type: 3 }] }],
+  }))
+  try {
+    const { data } = await catalogApi.getHome({ type: 'movie' })
+    expect(data.featured).toMatchObject({ title: 'Family', rating: 'PG' })
+    expect(data.trending.map(item => item.title)).toEqual(['Family'])
+    expect(data.rows).toHaveLength(8)
+    for (const row of data.rows) expect(row.items.map(item => item.title)).toEqual(['Family'])
+    expect(prefsGet).toHaveBeenCalledTimes(1)
+    expect(requests.getMovieReleaseDates.mock.calls).toEqual([[1], [2]])
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('keeps movie and TV trends that share the same numeric TMDB id', async () => {

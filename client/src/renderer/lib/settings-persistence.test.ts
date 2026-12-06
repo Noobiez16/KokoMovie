@@ -29,12 +29,25 @@ describe('settings persistence after watch availability removal', () => {
     Object.defineProperty(window, 'electronAPI', { configurable: true, value: { setTmdbApiKey, clearTmdbApiKey } })
 
     useSettingsStore.getState().setTmdbApiKey('current-secret')
-    useSettingsStore.getState().setTmdbKeyHydrated(true)
     expect(useSettingsStore.getState().tmdbApiKey).toBe('current-secret')
     expect(setTmdbApiKey).toHaveBeenCalledWith('local', 'current-secret')
     expect(JSON.parse(localStorage.getItem('km-settings')!).state).toEqual({})
     useSettingsStore.getState().clearTmdbApiKey()
     expect(clearTmdbApiKey).toHaveBeenCalledWith('local')
     expect(useSettingsStore.getState().tmdbApiKey).toBe('')
+  })
+
+  it('hydrates a key in memory without rewriting or clearing the keychain', () => {
+    const setTmdbApiKey = vi.fn()
+    const clearTmdbApiKey = vi.fn()
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: { setTmdbApiKey, clearTmdbApiKey } })
+
+    useSettingsStore.getState().hydrateTmdbApiKey(' current-secret ')
+    expect(useSettingsStore.getState()).toMatchObject({ tmdbApiKey: 'current-secret', tmdbKeyHydrated: true })
+    useSettingsStore.getState().hydrateTmdbApiKey(null)
+    expect(useSettingsStore.getState()).toMatchObject({ tmdbApiKey: '', tmdbKeyHydrated: true })
+    expect(setTmdbApiKey).not.toHaveBeenCalled()
+    expect(clearTmdbApiKey).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('km-settings')!).state).toEqual({})
   })
 })

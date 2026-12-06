@@ -1,7 +1,7 @@
 # KokoMovie PC — Architecture
 
-**Version:** 1.5.4 source-discovery baseline (Fully Local, Multi-Architecture Linux)
-**Date:** 2026-08-12
+**Version** v2.2.0 · Fully local, multi-architecture desktop
+**Date:** 2026-11-26
 **Status:** Current
 
 ---
@@ -99,8 +99,9 @@ Watchlists, playback positions, continue-watching lists, and preferences are sto
 
 ```
 User opens app
-  → Renderer sends structured TMDB paths and parameters through the preload bridge; Main reads the keychain and owns network access/cache
-  → TMDB API returns details (popular, trending, specific titles)
+  → LocaleBootstrap & AppLoadingScreen render immediately during startup hydration while App.tsx loads the keychain TMDB key and prefetches catalogApi.getHome
+  → Renderer sends structured TMDB paths and parameters through the preload bridge; Main owns keychain access, SQLite tmdb_cache (lazy localFallback on cache+network miss, 5-minute throttled expiry purge), and network fetches
+  → catalogApi.getHome loads trending and genre discover rows concurrently via Promise.all
   → React displays catalog content
 ```
 
@@ -108,8 +109,9 @@ User opens app
 
 ```
 User watches content
-  → Main process runs scraping race across enabled providers in hidden windows
-  → Winner stream URL is sent back; VideoPlayer mounts
+  → Main process runs priority-ordered staggered race across enabled providers in muted hidden extraction windows (top 8 fast/high-res providers in Batch 0/1, 250ms batch stagger)
+  → Tiered progressive discovery resolves immediately on validated non-CAM 4K (2160p), allows 2.2s for 1080p/1440p -> 4K upgrades or 8.5s for 720p upgrades, and supports immediate per-renderer supersession / providers:cancelSearch teardown
+  → Winner stream URL is sent back (with HLS proxy sorting 2160p -> 1440p -> 1080p -> 720p master variants); VideoPlayer mounts with abrEwmaDefaultEstimate: 8_000_000 and startLevel: -1 (AUTO)
   → Every 10s, Player emits position update
   → Main process updates the local SQLite 'playback_positions' table
   → Browse page fetches continue-watching lists directly from SQLite, hydrating details from TMDB
@@ -118,6 +120,17 @@ User watches content
 ---
 
 ## 4. Client Architecture — Electron + React
+
+The renderer loads the Home, Movies, Series and Library routes with the application
+shell. Hover or keyboard focus starts the destination query against the same TanStack
+Query cache used by the page. The navigation indicator moves independently of the
+data request. On a cache miss, the destination displays its own skeleton while the
+catalog or local history loads.
+
+Startup waits for the saved locale and catalog key. The HLS player loads on demand
+behind a playback-specific error boundary. In Vite development sessions, `hls.js`
+is prebundled with the initial dependency scan. A component load failure leaves the
+app available and offers a reload to fetch a fresh module graph.
 
 ### Process Model
 
@@ -130,17 +143,19 @@ Main Process (Node.js)
 │   ├── api:request — restricted GitHub Help Center proxy
 │   ├── tmdb:* — keychain-backed repository, JSON cache, cache controls
 │   ├── library:* — watchlist, history, position CRUD
-│   ├── providers:* — provider preferences & scrape
+│   ├── providers:* — provider preferences, scrape race & providers:cancelSearch
 │   └── download:* — offline HLS downloader
-├── Stream Extractor (Hidden BrowserWindows)
-└── Local Stream Proxy (bypasses browser CORS & rewrites manifests)
+├── Stream Extractor (Muted Hidden BrowserWindows)
+└── Local Stream Proxy (bypasses browser CORS, sorts high-res variants & rewrites manifests)
 
 Renderer Process (Chromium)
 └── React app (HashRouter)
+    ├── Startup: LocaleBootstrap (lightweight bg-km-bg placeholder) + App.tsx concurrent Routes inside AppShellLayout (non-player shell routes; /player/* outside; INTRO_SAFETY_TIMEOUT_MS = 7600, INTRO_EXIT_DURATION_MS = 360) + AppLoadingScreen (two-phase 'intro' -> 'loading': 4.90s 720×720 60fps transparent yuva420p intro.webm VP9+Opus with glow-synced legato flute Do5/Mi5/Sol5 + 3-tap stereo ping-pong echo + hall reverb + <340 Hz halo and 4.9s .km-intro-aura, followed by 2000ms INTRO_POST_LOADING_MS koko-logo-mark.png + role="progressbar" km-intro-loader; shouldSkipIntroImmediately skips jsdom, prefers-reduced-motion: reduce, navigator.webdriver === true, and direct #/player routes)
+    ├── Shell & Motion Primitives: AppShellLayout (<Outlet /> + AppShellContext + scroll reset) + always-transparent .km-topbar (data-scrolled shadow) + wordless .km-brand koko-logo-mark.png with koko-logo hover video (256×256 yuva420p koko-logo-hover.webm crossfade on hover/focus), shared categoryTitle helper, .km-hero-ambient + .km-cast-strip + cumulative ContentRow arrows, DarkSelect, Skeleton, LibraryMenu (140ms close, staggered frosted tiles), WAAPI/compositor springs (SlidingNavIndicator 240–380ms persistently mounted, FloatingNotchTabBar 280ms imperative DOM slide across Settings/History/Seasons, SpinSwapIcon 240ms, ToggleSwitch 240ms) + bounded IPC/proxy/torrent lifecycles
     ├── Pages: Browse, Search, ContentDetail, Player, Settings, Downloads, ...
     ├── i18next resources: en-US, es-ES, fr-FR
-    ├── API clients → window.electronAPI (contextBridge IPC calls)
-    └── Stores: auth (Zustand, seeds local identity), queryClient (TanStack Query)
+    ├── API clients → window.electronAPI (contextBridge IPC calls; localhost:5173 dev bridge in DEV only)
+    └── Stores: auth (Zustand, seeds local identity), settings, queryClient (TanStack Query)
 ```
 
 The persisted language is read before the renderer mounts. A live change first updates i18next and `document.documentElement.lang`, then persists through the preferences IPC, rebuilds the native Electron menu, and invalidates locale-sensitive TanStack Query data. If persistence fails, the renderer and native menu roll back together. TMDB requests carry the normalized locale and include it in the main-process cache key.
@@ -151,11 +166,11 @@ The Electron menu model is build-independent: View always exposes the standard `
 
 ## 5. Providers Framework
 
-The main process ships a fixed, verified provider registry. Provider definitions remain simple deterministic embed-URL builders and are retained as the rollback/reference implementation. A separate runtime contract declares each provider's allowed HTTPS host, bounded extraction policy, request schema, health state, and diagnostics behavior.
+The main process ships a fixed, verified provider registry (`ALL_PROVIDERS`), ordered so the top 8 fast/high-resolution providers (`vidbinge`, `vidsrc`, `vixsrc`, `vidsrc-su`, `vidlink`, `vidsrccc`, `moviesapi`, `vidsrc-pro`) fill the first 8 concurrent extraction slots immediately, with `vixsrc` in Batch 0 so multi-audio HLS extraction starts at `t = 0ms`. Provider definitions remain simple deterministic embed-URL builders and are retained as the rollback/reference implementation. A separate runtime contract declares each provider's allowed HTTPS host, bounded extraction policy, request schema, health state, and diagnostics behavior.
 
-Enabled providers run through a staggered quality-aware race and publish live per-provider states (`searching`, `available`, `unavailable`, or `timed-out`) to the source menu. Fast & Progressive mode starts from the best acceptable result while the remaining bounded workers continue; Complete Scan waits for every worker or the firm 40-second deadline. Quality labels combine manifest resolution with explicit or inferred release evidence, leave uncertain release type visibly unverified, and rank CAM/telesync last. Cancellation tears down ephemeral extraction windows, provider sessions deny permissions/popups/downloads, and repeated infrastructure failures temporarily open an in-memory circuit without affecting catalog, library, or offline features. Installable packs and remote registries remain deferred until signing, revocation, isolated execution, permission confirmation, and last-known-good rollback are proven.
+Enabled providers run through a 250ms-staggered quality-aware race and publish live per-provider states (`searching`, `available`, `unavailable`, or `timed-out`) to the source menu. In Fast & Progressive mode, `getProgressiveUpgradeWindowMs` resolves validated non-CAM 4K (`2160p`) immediately (0 ms), holds a 2.2s 4K-upgrade grace window for validated `1080p`/`1440p` streams, and holds an 8.5s upgrade window for `720p` streams while remaining bounded workers continue in the background; Complete Scan waits for every worker or the firm 40-second deadline. Active `getFirstStream` searches are tracked per renderer so starting a new search supersedes the prior one, and `providers:cancelSearch` cancels extraction immediately on back navigation to free all 8 hidden extraction slots. Hidden extraction windows mute audio (`setAudioMuted(true)`), trigger center clicks on `dom-ready` (+250ms) and `did-finish-load` with a 1200ms retry interval, and block `.webp`/`.avif` plus extra ad domains while preserving `hd4u.sbs`. Quality labels combine manifest resolution with explicit or inferred release evidence, leave uncertain release type visibly unverified, and rank CAM/telesync last. Cancellation tears down ephemeral extraction windows, provider sessions deny permissions/popups/downloads, and repeated infrastructure failures temporarily open an in-memory circuit without affecting catalog, library, or offline features. Installable packs and remote registries remain deferred until signing, revocation, isolated execution, permission confirmation, and last-known-good rollback are proven.
 
-The HLS proxy listens only on loopback. Initial targets and every redirect reject credentials, unsafe protocols, localhost, private/LAN, link-local, carrier-grade NAT, benchmark, and multicast addresses. Downloads may use only public HTTP(S) targets or the exact active KokoMovie proxy port.
+The HLS proxy listens only on loopback and sorts high-resolution HLS master playlist variants in descending resolution and bandwidth order (`2160p -> 1440p -> 1080p -> 720p`), while `VideoPlayer` starts in AUTO (`startLevel: -1`) with `abrEwmaDefaultEstimate: 8_000_000`. Initial targets and every redirect reject credentials, unsafe protocols, localhost, private/LAN, link-local, carrier-grade NAT, benchmark, and multicast addresses. Downloads may use only public HTTP(S) targets or the exact active KokoMovie proxy port.
 
 ---
 
@@ -228,7 +243,7 @@ CREATE TABLE preferences (
 - **Keychain Storage**: API keys are saved in the OS keychain via `keytar` to prevent raw exposure on disk or in standard localStorage.
 - **Local SQLite DB**: The SQLite file lives in the system's protected user data folders.
 - **Portable Offline MP4**: Provider segments are protected only while the download is in progress. After transfer, bundled FFmpeg remuxes video and audio without re-encoding into one standard MP4 in the selected Downloads folder; temporary encrypted segments are removed after successful finalization.
-- **Torrent Streaming**: Compatible 1080p releases are exposed as one explicit language per source (for example, `Torrent - Spanish-1080P`). MP4, M4V, and WebM use WebTorrent's native seekable byte-range stream; MKV, AVI, and MOV continue through the bounded FFmpeg remux path. HTTP probes are bodyless, stream cleanup follows the outgoing response lifecycle, and each language receives a stable stream token.
+- **Torrent Streaming**: Compatible non-HEVC `2160p` (4K) and `1080p` releases are ranked 4K-first with `qualityInfo` and exposed as one explicit language per source (for example, `Torrent - Spanish-1080P`). MP4, M4V, and WebM use WebTorrent's native seekable byte-range stream; MKV, AVI, and MOV continue through the bounded FFmpeg remux path. HTTP probes are bodyless, stream cleanup follows the outgoing response lifecycle, and each language receives a stable stream token.
 - **Torrent Seeking and Audio**: A remux is progressive, so the renderer seeks by reloading the stream token at `?start=…&dur=…`. The stream server maps that time to a byte offset, downloads a forward window of roughly 66 seconds at the release's real bitrate (clamped to 24–256 MiB) before FFmpeg starts, and keeps that read stream flowing — re-arming it if it fails — so WebTorrent keeps prioritizing pieces ahead of the playhead. FFmpeg reads at real time after a short initial burst, so it cannot outrun the download into sparse file data. A window that cannot be fetched in time returns `503` instead of a stream that dies mid-playback. The remux carries a single audible audio stream and no rendition metadata, so the player publishes the requested dub itself as the stream's sole audio entry; HLS sources continue to build their audio list from `AUDIO_TRACKS_UPDATED`.
 
 ---
@@ -283,6 +298,7 @@ All transactions between the UI and backend logic are defined by the IPC contrac
 - `electronAPI.watchlistGet(profileId)` / `watchlistAdd(contentId, type, profileId)` / `watchlistRemove(contentId, profileId)`
 - `electronAPI.positionGet(contentId, episodeId, profileId)` / `positionSave(contentId, episodeId, type, pos, dur, completedAt, profileId)`
 - `electronAPI.preferencesGet(profileId)` / `preferencesSave(prefs, profileId)`
+- `electronAPI.cancelStreamSearch(searchId?)` (cancels active `providers:getFirstStream` search for the calling renderer)
 
 ## 10. Local Library Portability
 

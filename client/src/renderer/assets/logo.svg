@@ -1,0 +1,310 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <style>
+      .km-palm-crown {
+        transform-origin: 100px 76px;
+        animation: km-palm-sway 5.5s ease-in-out infinite;
+      }
+      .km-film-aura {
+        animation: km-film-pulse 3.6s ease-in-out infinite;
+      }
+      @keyframes km-palm-sway {
+        0%, 100% { transform: rotate(-1.6deg); }
+        50% { transform: rotate(1.6deg); }
+      }
+      @keyframes km-film-pulse {
+        0%, 100% { opacity: 0.78; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .km-palm-crown,
+        .km-film-aura {
+          animation: none !important;
+          transform: none !important;
+        }
+      }
+    </style>
+
+    <linearGradient id="km-trunk-grad" x1="94" y1="68" x2="108" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22C55E" />
+      <stop offset="45%" stop-color="#4ADE80" />
+      <stop offset="78%" stop-color="#A3E635" />
+      <stop offset="100%" stop-color="#FACC15" />
+    </linearGradient>
+
+    <linearGradient id="km-trunk-core" x1="98" y1="74" x2="105" y2="194" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#86EFAC" />
+      <stop offset="55%" stop-color="#D9F99D" />
+      <stop offset="100%" stop-color="#FEF08A" />
+    </linearGradient>
+
+    <linearGradient id="km-frond-grad" x1="34" y1="36" x2="166" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22C55E" />
+      <stop offset="35%" stop-color="#84CC16" />
+      <stop offset="50%" stop-color="#FACC15" />
+      <stop offset="65%" stop-color="#84CC16" />
+      <stop offset="100%" stop-color="#22C55E" />
+    </linearGradient>
+
+    <linearGradient id="km-frond-leaf" x1="100" y1="42" x2="100" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ADE80" />
+      <stop offset="52%" stop-color="#A3E635" />
+      <stop offset="100%" stop-color="#FACC15" />
+    </linearGradient>
+
+    <linearGradient id="km-film-body" x1="56" y1="50" x2="146" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131B3A" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#0B122B" stop-opacity="0.94" />
+      <stop offset="100%" stop-color="#080E22" stop-opacity="0.95" />
+    </linearGradient>
+
+    <linearGradient id="km-cyan-rail" x1="48" y1="36" x2="152" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="50%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+
+    <filter id="km-palm-glow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="1" stdDeviation="0.6" flood-color="#4ADE80" flood-opacity="0.35" />
+    </filter>
+
+    <filter id="km-cyan-glow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="0" stdDeviation="0.5" flood-color="#67E8F9" flood-opacity="0.4" />
+    </filter>
+  </defs>
+
+  <!-- Back filmstrip wrap behind upper canopy right -->
+  <g class="km-film-aura">
+    <path
+      d="M114 38 C134 39 148 46 150 56 L146 72 C142 63 128 57 110 55 Z"
+      fill="url(#km-film-body)"
+      fill-opacity="0.88"
+    />
+    <path
+      d="M114 38 C134 39 148 46 150 56 M110 55 C128 57 142 63 146 72"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2"
+      stroke-linecap="round"
+    />
+  </g>
+
+  <!-- Back filmstrip wrap behind mid-upper trunk (left side) -->
+  <g class="km-film-aura">
+    <path
+      d="M72 86 C76 99 88 106 105 110 L105 129 C84 124 71 116 68 104 Z"
+      fill="url(#km-film-body)"
+      fill-opacity="0.9"
+    />
+    <path
+      d="M72 86 C76 99 88 106 105 110 M68 104 C71 116 84 124 105 129"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2"
+      stroke-linecap="round"
+    />
+    <path
+      d="M73 91 C77 101 88 108 103 112 M71 101 C75 112 86 119 103 124"
+      stroke="#67E8F9"
+      stroke-width="2.1"
+      stroke-dasharray="2.8 4.4"
+      stroke-opacity="0.8"
+    />
+  </g>
+
+  <!-- Back filmstrip wrap behind lower trunk (right side curving around back) -->
+  <g class="km-film-aura">
+    <path
+      d="M139 146 C141 157 124 167 96 171 L96 190 C128 185 147 174 144 160 Z"
+      fill="url(#km-film-body)"
+      fill-opacity="0.9"
+    />
+    <path
+      d="M139 146 C141 157 124 167 96 171 M144 160 C147 174 128 185 96 190"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2"
+      stroke-linecap="round"
+    />
+    <path
+      d="M138 150 C138 159 122 169 98 173 M140 160 C140 171 124 181 98 185"
+      stroke="#67E8F9"
+      stroke-width="2.1"
+      stroke-dasharray="2.8 4.4"
+      stroke-opacity="0.8"
+    />
+  </g>
+
+  <!-- Arched luminous palm trunk -->
+  <g filter="url(#km-palm-glow)">
+    <path
+      d="M92 197 Q102 146 96 90 Q95 79 98 70 L105 70 Q105 81 106 94 Q112 148 108 197 Z"
+      fill="url(#km-trunk-grad)"
+      stroke="#4ADE80"
+      stroke-width="1.6"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M96 195 Q104 146 100 84"
+      stroke="url(#km-trunk-core)"
+      stroke-width="3.2"
+      stroke-linecap="round"
+      opacity="0.88"
+    />
+    <path
+      d="M90 197 L110 197"
+      stroke="#4ADE80"
+      stroke-width="2.6"
+      stroke-linecap="round"
+    />
+  </g>
+
+  <!-- Organic swaying palm canopy -->
+  <g class="km-palm-crown" filter="url(#km-palm-glow)">
+    <!-- Upper-left crest frond -->
+    <path
+      d="M100 72 C92 50 74 36 53 34 C65 41 72 47 75 52 C68 49 62 49 58 51 C69 52 78 56 85 64 C80 61 73 61 68 63 C79 64 89 68 97 75 Z"
+      fill="url(#km-frond-leaf)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Mid-upper left sweeping frond -->
+    <path
+      d="M98 73 C84 56 58 51 35 61 C49 61 59 63 65 67 C55 67 48 70 43 74 C56 71 68 72 78 76 C68 76 60 79 56 84 C70 79 84 78 96 78 Z"
+      fill="url(#km-frond-grad)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Lower-left drooping frond -->
+    <path
+      d="M98 75 C78 72 52 80 39 98 C51 91 61 88 68 88 C60 92 54 98 51 104 C61 95 72 91 82 90 C74 96 68 103 66 110 C75 98 85 88 97 80 Z"
+      fill="url(#km-frond-leaf)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Subtle inner lower-left frond -->
+    <path
+      d="M98 77 C84 85 71 98 66 115 C74 104 82 97 89 93 C84 100 81 107 81 114 C86 102 92 91 99 81 Z"
+      fill="url(#km-trunk-grad)"
+      stroke="#4ADE80"
+      stroke-width="1.1"
+      stroke-linejoin="round"
+    />
+
+    <!-- Upper-right crest frond -->
+    <path
+      d="M102 72 C110 50 128 36 149 34 C137 41 130 47 127 52 C134 49 140 49 144 51 C133 52 124 56 117 64 C122 61 129 61 134 63 C123 64 113 68 105 75 Z"
+      fill="url(#km-frond-leaf)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Mid-upper right sweeping frond -->
+    <path
+      d="M104 73 C118 56 144 51 167 61 C153 61 143 63 137 67 C147 67 154 70 159 74 C146 71 134 72 124 76 C134 76 142 79 146 84 C132 79 118 78 106 78 Z"
+      fill="url(#km-frond-grad)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Lower-right drooping frond -->
+    <path
+      d="M104 75 C124 72 150 80 163 98 C151 91 141 88 134 88 C142 92 148 98 151 104 C141 95 130 91 120 90 C128 96 134 103 136 110 C127 98 117 88 105 80 Z"
+      fill="url(#km-frond-leaf)"
+      stroke="#4ADE80"
+      stroke-width="1.2"
+      stroke-linejoin="round"
+    />
+    <!-- Subtle inner lower-right frond -->
+    <path
+      d="M104 77 C118 85 131 98 136 115 C128 104 120 97 113 93 C118 100 121 107 121 114 C116 102 110 91 103 81 Z"
+      fill="url(#km-trunk-grad)"
+      stroke="#4ADE80"
+      stroke-width="1.1"
+      stroke-linejoin="round"
+    />
+
+    <!-- Warm golden spine highlights along primary fronds -->
+    <path
+      d="M99 73 C84 57 62 46 43 58 M103 73 C118 57 140 46 159 58 M99 73 C89 53 74 42 58 37 M103 73 C113 53 128 42 144 37"
+      stroke="#FEF08A"
+      stroke-width="1.4"
+      stroke-linecap="round"
+      opacity="0.8"
+    />
+  </g>
+
+  <!-- Front filmstrip pass 1: Sweeping diagonally down-left across upper canopy & trunk -->
+  <g class="km-film-aura" filter="url(#km-cyan-glow)">
+    <path
+      d="M150 56 C145 72 118 81 74 87 L68 105 C115 99 144 89 148 72 Z"
+      fill="url(#km-film-body)"
+    />
+    <path
+      d="M150 56 C145 72 118 81 74 87 M68 105 C115 99 144 89 148 72"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2.1"
+      stroke-linecap="round"
+    />
+    <path
+      d="M148 61 C141 74 116 83 75 89 M72 101 C115 95 141 86 146 71"
+      stroke="#67E8F9"
+      stroke-width="2.2"
+      stroke-dasharray="3 4.6"
+      stroke-opacity="0.9"
+    />
+    <!-- Film frame dividers & subtle play icons -->
+    <path d="M90 85 L87 102 M111 81 L108 98 M131 74 L128 90" stroke="#22D3EE" stroke-width="1.2" stroke-opacity="0.65" />
+    <path d="M97 89 L104 91.5 L97 95 Z" fill="#67E8F9" fill-opacity="0.65" />
+    <path d="M117 83.5 L124 85.5 L117 89.5 Z" fill="#67E8F9" fill-opacity="0.65" />
+  </g>
+
+  <!-- Front filmstrip pass 2: Sweeping diagonally down-right across mid trunk -->
+  <g class="km-film-aura" filter="url(#km-cyan-glow)">
+    <path
+      d="M61 122 C84 113 119 124 140 146 L144 162 C121 141 84 130 57 139 Z"
+      fill="url(#km-film-body)"
+    />
+    <path
+      d="M61 122 C84 113 119 124 140 146 M57 139 C84 130 121 141 144 162"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2.1"
+      stroke-linecap="round"
+    />
+    <path
+      d="M61 126 C84 118 117 128 138 148 M59 135 C84 127 119 138 141 158"
+      stroke="#67E8F9"
+      stroke-width="2.2"
+      stroke-dasharray="3 4.6"
+      stroke-opacity="0.9"
+    />
+    <!-- Frame dividers & subtle play icon -->
+    <path d="M77 118 L74 136 M99 120 L95 138 M120 130 L116 147" stroke="#22D3EE" stroke-width="1.2" stroke-opacity="0.65" />
+    <path d="M84 124 L91 128 L83 130.5 Z" fill="#67E8F9" fill-opacity="0.6" />
+    <path d="M105 130 L112 135 L103.5 137 Z" fill="#67E8F9" fill-opacity="0.6" />
+  </g>
+
+  <!-- Front filmstrip pass 3: Sweeping across lower trunk to clean tail end -->
+  <g class="km-film-aura" filter="url(#km-cyan-glow)">
+    <path
+      d="M61 168 C78 174 103 176 132 172 L134 191 C102 195 75 193 58 184 Z"
+      fill="url(#km-film-body)"
+    />
+    <path
+      d="M61 168 C78 174 103 176 132 172 L134 191 C102 195 75 193 58 184"
+      stroke="url(#km-cyan-rail)"
+      stroke-width="2.1"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M61 172 C78 178 103 180 130 176 M60 181 C78 189 102 190 132 187"
+      stroke="#67E8F9"
+      stroke-width="2.2"
+      stroke-dasharray="3 4.6"
+      stroke-opacity="0.9"
+    />
+    <!-- Frame dividers -->
+    <path d="M77 172 L75 189 M97 175 L96 193 M116 174 L117 192" stroke="#22D3EE" stroke-width="1.2" stroke-opacity="0.65" />
+  </g>
+</svg>

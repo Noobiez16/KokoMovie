@@ -52,7 +52,7 @@ export function NextEpisodeButton({ nextEpisode, onPlay, variant = 'control', cl
   // credits variant — end-of-series state when there's nothing to advance to.
   if (!nextEpisode) {
     return (
-      <div className={`bg-black/70 border border-white/15 text-white/70 text-sm px-4 py-2 rounded-lg backdrop-blur-sm ${className}`}>
+      <div className={`km-surface-glass bg-km-surface/80 border border-purple-400/20 text-purple-200/80 text-sm px-4 py-2 rounded-xl backdrop-blur-md shadow-lg ${className}`}>
         {t('player.finalEpisode')}
       </div>
     )
@@ -62,7 +62,7 @@ export function NextEpisodeButton({ nextEpisode, onPlay, variant = 'control', cl
     <button
       onClick={() => onPlay(nextEpisode)}
       title={nextEpisode.title}
-      className={`flex items-center gap-2 bg-km-accent text-black font-semibold px-5 py-2 rounded hover:bg-km-accent/90 transition-colors ${className}`}
+      className={`km-btn-hero inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm ${className}`}
     >
       <SkipNextIcon className="w-4 h-4" />
       <span className="truncate max-w-[220px]">{t('player.nextEpisode')} ›</span>

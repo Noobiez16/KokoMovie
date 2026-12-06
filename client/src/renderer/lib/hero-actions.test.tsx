@@ -26,6 +26,19 @@ describe('hero actions', () => {
     expect(screen.queryByTitle('catalog.trailer')).toBeNull()
     expect(screen.queryByRole('button', { name: 'common.unmute' })).toBeNull()
   })
+  it('stops a playing trailer when reduced motion is enabled', () => {
+    vi.useFakeTimers()
+    const preference = Object.assign(new EventTarget(), { matches: false })
+    vi.stubGlobal('matchMedia', vi.fn(() => preference))
+    mount('movie', 'trailer-1')
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(screen.getByTitle('catalog.trailer').tabIndex).toBe(-1)
+    act(() => {
+      preference.matches = true
+      preference.dispatchEvent(new Event('change'))
+    })
+    expect(screen.queryByTitle('catalog.trailer')).toBeNull()
+  })
   it('does not duplicate the series episode action', () => {
     mount('series')
     expect(screen.queryByRole('button', { name: 'catalog.moreInfo' })).toBeNull()

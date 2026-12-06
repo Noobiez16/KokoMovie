@@ -54,11 +54,48 @@ const LANG_NORMALIZE: Record<string, string> = {
   jpn: 'ja', kor: 'ko', ara: 'ar', tur: 'tr', pol: 'pl',
   nld: 'nl', dut: 'nl', swe: 'sv', nor: 'no', dan: 'da',
   fin: 'fi', heb: 'he', ind: 'id', tha: 'th', vie: 'vi',
+  hin: 'hi',
 }
 
-function normalizeLang(lang: string): string {
-  const l = (lang || '').toLowerCase().trim().split(/[-_]/)[0] ?? ''
-  return LANG_NORMALIZE[l] ?? l.slice(0, 2)
+const GENERIC_AUDIO_LABELS = new Set([
+  'default', 'original', 'main', 'track', 'audio', 'stereo', 'mono',
+  'aac', 'ac3', 'eac3', 'und', 'unknown', 'none', 'commentary',
+])
+
+const LANG_NAME_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(?:spanish|espa[nñ]ol|espanol|latino|latam|castellano)\b/i, 'es'],
+  [/\b(?:english|ingl[eé]s|ingles)\b/i, 'en'],
+  [/\b(?:french|fran[cç]ais|francais|truefrench|vff|vfq)\b/i, 'fr'],
+  [/\b(?:german|deutsch)\b/i, 'de'],
+  [/\b(?:italian|italiano)\b/i, 'it'],
+  [/\b(?:portuguese|portugu[eê]s|portugues|dublado)\b/i, 'pt'],
+  [/\brussian\b/i, 'ru'],
+  [/\bjapanese\b/i, 'ja'],
+  [/\bkorean\b/i, 'ko'],
+  [/\b(?:chinese|mandarin|cantonese)\b/i, 'zh'],
+  [/\bhindi\b/i, 'hi'],
+]
+
+function resolveLangCode(value: string): string {
+  const raw = (value || '').toLowerCase().trim()
+  if (!raw) return ''
+  if (GENERIC_AUDIO_LABELS.has(raw) || /^(?:track|audio|stream|ch|channel)[\s._-]*\d+$/.test(raw) || /^\d+(?:\.\d+)?$/.test(raw)) {
+    return ''
+  }
+  for (const [pattern, code] of LANG_NAME_PATTERNS) {
+    if (pattern.test(raw)) return code
+  }
+  const primary = raw.split(/[\s\-_()[\],/]+/)[0] ?? ''
+  if (!primary || GENERIC_AUDIO_LABELS.has(primary)) return ''
+  if (LANG_NORMALIZE[primary]) return LANG_NORMALIZE[primary]!
+  if (/^[a-z]{2}$/.test(primary)) return primary
+  return ''
+}
+
+function normalizeLang(lang: string, nameFallback = ''): string {
+  const fromLang = resolveLangCode(lang)
+  if (fromLang) return fromLang
+  return nameFallback ? resolveLangCode(nameFallback) : ''
 }
 
 const LANGUAGE_MAP: Record<string, string> = {
@@ -149,9 +186,10 @@ function getCleanSubtitleName(name: string, lang: string): string {
 // (e.g. 'spa' / 'es') or a manifest track name into a clean language name, with the raw
 // track name as a fallback so descriptive labels (e.g. "English (Commentary)") survive.
 function getCleanAudioName(name: string, lang: string): string {
-  const code = (lang || '').toLowerCase().trim().slice(0, 3)
-  const mapped = LANGUAGE_MAP[code] || LANGUAGE_MAP[code.slice(0, 2)]
-  if (mapped) return mapped
+  const rawLang = (lang || '').toLowerCase().trim()
+  if (rawLang === 'pob') return LANGUAGE_MAP['pob']!
+  const norm = normalizeLang(lang)
+  if (norm && LANGUAGE_MAP[norm]) return LANGUAGE_MAP[norm]!
   const trimmed = (name || lang || '').trim()
   if (trimmed) return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
   return 'Original'
@@ -164,17 +202,21 @@ const PREFERRED_AUDIO_LANGS = ['en', 'es', 'fr', 'ru', 'it', 'pt', 'de', 'ja', '
 
 // Rank a language code by preference (lower = more preferred). Unknown languages sort last
 // but keep their relative order, so an unexpected dub still appears — just below the known ones.
-function audioLangRank(lang: string): number {
-  const i = PREFERRED_AUDIO_LANGS.indexOf(normalizeLang(lang))
-  return i === -1 ? PREFERRED_AUDIO_LANGS.length : i
+function audioLangRank(lang: string, preferred = 'en'): number {
+  const normalizedPreferred = normalizeLang(preferred)
+  const order = normalizedPreferred
+    ? [normalizedPreferred, ...PREFERRED_AUDIO_LANGS.filter((l) => l !== normalizedPreferred)]
+    : PREFERRED_AUDIO_LANGS
+  const i = order.indexOf(normalizeLang(lang))
+  return i === -1 ? order.length : i
 }
 
 // hls.js audioTrack index of the most-preferred available language (-1 if the list is empty).
-function preferredAudioIndex(tracks: Array<{ lang?: string }>): number {
+function preferredAudioIndex(tracks: Array<{ lang?: string }>, preferred = 'en'): number {
   let best = -1
   let bestRank = Infinity
   tracks.forEach((t, i) => {
-    const r = audioLangRank(t.lang ?? '')
+    const r = audioLangRank(t.lang ?? '', preferred)
     if (r < bestRank) { bestRank = r; best = i }
   })
   return best
@@ -263,13 +305,19 @@ export function VideoPlayer({
   content, episode, session, streamHeaders, initialProviderId, allStreams = [], sourceStatuses = [], profileId, resumeAtSeconds: initialResumeAt,
   defaultSubtitleLanguage, offlineSubtitles = [], onClose, onNextEpisode, nextEpisode, autoplayNextEpisode = true, embedded = false, onPip,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const uiAudioLang = normalizeLang(i18n?.language ?? 'en')
+  const uiAudioLangRef = useRef(uiAudioLang)
+  uiAudioLangRef.current = uiAudioLang
+  const rawUiLang = (i18n?.language || '').toLowerCase().split(/[-_]/)[0] ?? ''
+  const uiStreamAudioLang = /^[a-z]{2,3}$/.test(rawUiLang) ? rawUiLang : undefined
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controlsPinnedRef = useRef(false)
+  const audibleVolumeRef = useRef(1)
 
   const [activeStreamUrl, setActiveStreamUrl] = useState(session.manifestUrl)
   const [activeHeaders, setActiveHeaders] = useState<Record<string, string> | undefined>(streamHeaders)
@@ -278,6 +326,7 @@ export function VideoPlayer({
 
   const [sources, setSources] = useState<Array<{ id: string; name: string; enabled: boolean }>>([])
   const [switchingSource, setSwitchingSource] = useState(false)
+  const [switchingStatus, setSwitchingStatus] = useState<string | null>(null)
   const [switchingError, setSwitchingError] = useState<string | null>(null)
   const [awaitingFallback, setAwaitingFallback] = useState(false)
   const playbackRecoveryDeadlineRef = useRef<PlaybackRecoveryDeadline | null>(null)
@@ -386,16 +435,28 @@ export function VideoPlayer({
   const [subtitleOffset, setSubtitleOffset] = useState(0)
   const [autoSyncState, setAutoSyncState] = useState<'idle' | 'running' | 'done' | 'fail'>('idle')
   const autoSyncAbortRef = useRef<AbortController | null>(null)
+  const autoSyncResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
   const [showControls, setShowControls] = useState(true)
-  const [showNextEpisode, setShowNextEpisode] = useState(false)
+  const [dismissedNextEpisodeKey, setDismissedNextEpisodeKey] = useState<string | null>(null)
+  const nextEpisodePromptKey = nextEpisode ? `${content.id}:${episode?.id ?? ''}:${nextEpisode.id}` : null
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [hlsError, setHlsError] = useState<string | null>(null)
-  // Bumped to ask PlayerControls to pop open its settings panel (Source / Audio / Subtitles /
-  // Quality). Used by the Stream-Error screen's "Choose another source" button so the user lands
-  // back IN the player with the menu open — instead of being kicked out to the detail page.
+  const hasHlsError = Boolean(hlsError)
   const [openSettingsSignal, setOpenSettingsSignal] = useState(0)
+  const clearSettingsSignal = useCallback(() => setOpenSettingsSignal(0), [])
   // True from when a stream starts loading until the first frame actually plays.
   // Drives the "Loading video…" overlay so the user never stares at a black screen.
   const [initialLoading, setInitialLoading] = useState(true)
+  const initialLoadingRef = useRef(initialLoading)
+  initialLoadingRef.current = initialLoading
+  const activeStreamUrlRef = useRef(activeStreamUrl)
+  activeStreamUrlRef.current = activeStreamUrl
+  const activeHeadersRef = useRef(activeHeaders)
+  activeHeadersRef.current = activeHeaders
+  const activeSourceIdRef = useRef(activeSourceId)
+  activeSourceIdRef.current = activeSourceId
+  const [sourceSwitchNonce, setSourceSwitchNonce] = useState(0)
   // True while playback is stalled waiting on the network — most visibly after a
   // seek, where fetching the new position can take a while on slow CDNs. Debounced
   // so quick buffers don't flash the overlay.
@@ -417,17 +478,34 @@ export function VideoPlayer({
   // HLS handlers so a source switch re-selects the SAME language by code (track indices differ
   // per manifest). Empty = no explicit pick yet → fall back to the preferred-language auto-select.
   const currentAudioLangRef = useRef<string>('')
+  const userSelectedAudioTrackRef = useRef<number>(-1)
+
+  useEffect(() => {
+    userSelectedAudioTrackRef.current = -1
+  }, [activeStreamUrl, content.id, episode?.id])
 
   // Automatic source fallback: remember which sources we've already given up on for
   // this title, count consecutive fatal network errors, and hold the latest fallback
   // fn in a ref so the (rarely re-created) HLS error handler always calls the current one.
   const triedSourcesRef = useRef<Set<string>>(new Set())
   const networkErrorCountRef = useRef(0)
+  const mediaErrorCountRef = useRef(0)
+  const pinnedRetryCountRef = useRef(0)
+  const lastWorkingSourceRef = useRef<{ providerId: string | null; url: string; headers?: Record<string, string> } | null>(null)
   const autoFallbackRef = useRef<(reason: string) => void>(() => {})
-  // Set once the user explicitly picks a source. While pinned, the player keeps trying to
-  // recover the chosen source instead of auto-switching to a different one — important when
-  // only one mirror has the content the user actually wants (e.g. the black-and-white cut).
+  // Set once the user explicitly picks a source. While pinned, allow one mid-playback kick,
+  // but never strand initial loading forever — restore the last working source or fall back.
   const userPinnedSourceRef = useRef(false)
+
+  useEffect(() => {
+    mediaErrorCountRef.current = 0
+    pinnedRetryCountRef.current = 0
+    networkErrorCountRef.current = 0
+  }, [activeStreamUrl, sourceSwitchNonce])
+
+  useEffect(() => {
+    lastWorkingSourceRef.current = null
+  }, [content.id, episode?.id, session.manifestUrl])
 
   // Reset local state on external prop changes (e.g. initial load)
   useEffect(() => {
@@ -439,6 +517,9 @@ export function VideoPlayer({
     // Fresh title/episode → forget which sources failed last time.
     triedSourcesRef.current = new Set()
     networkErrorCountRef.current = 0
+    mediaErrorCountRef.current = 0
+    pinnedRetryCountRef.current = 0
+    lastWorkingSourceRef.current = null
     // A new title/episode is a fresh decision: clear any source the user pinned on the
     // PREVIOUS title. Without this, a manual source pick stays pinned across every later
     // title, so the auto-fallback refuses to switch off a slow/dead initial source and
@@ -455,13 +536,15 @@ export function VideoPlayer({
 
   // Fetch list of available/enabled providers on mount
   useEffect(() => {
+    let cancelled = false
     providersApi.list()
       .then((list) => {
-        setSources(list.filter((s) => s.enabled))
+        if (!cancelled) setSources(list.filter((s) => s.enabled))
       })
       .catch((err) => {
         console.error('Failed to list providers:', err)
       })
+    return () => { cancelled = true }
   }, [])
 
   // Auto-dismiss switching error banner after 5s
@@ -482,6 +565,7 @@ export function VideoPlayer({
       tmdbId,
       type: content.type === 'series' ? 'tv' : 'movie',
       title: content.title,
+      ...(uiStreamAudioLang ? { audioLang: uiStreamAudioLang } : {}),
     }
 
     if (content.type === 'series' && episode) {
@@ -498,20 +582,61 @@ export function VideoPlayer({
     }
 
     return req
-  }, [content, episode])
+  }, [content, episode, uiStreamAudioLang])
 
   // Cancel ref: incremented on each source switch attempt. If the value changes
   // mid-flight, the result is discarded (user pressed Cancel or started another switch).
   const switchGenRef = useRef(0)
+  const preSwitchStateRef = useRef<{
+    wasPlaying: boolean
+    userPinned: boolean
+    currentAudioLang: string
+    overrideDuration: number
+    torrentStream: { baseUrl: string; transcoded: boolean } | null
+    torrentTimelineOffset: number
+  } | null>(null)
+
+  const snapshotPreSwitchState = useCallback(() => {
+    const video = videoRef.current
+    preSwitchStateRef.current = {
+      wasPlaying: video ? !video.paused : true,
+      userPinned: userPinnedSourceRef.current,
+      currentAudioLang: currentAudioLangRef.current,
+      overrideDuration: overrideDurationRef.current,
+      torrentStream: torrentStreamRef.current,
+      torrentTimelineOffset: torrentTimelineOffsetRef.current,
+    }
+  }, [])
+
+  const restorePreSwitchState = useCallback((resumePlayback = true) => {
+    const snapshot = preSwitchStateRef.current
+    preSwitchStateRef.current = null
+    if (!snapshot) return
+    userPinnedSourceRef.current = snapshot.userPinned
+    currentAudioLangRef.current = snapshot.currentAudioLang
+    setOverrideDuration(snapshot.overrideDuration)
+    torrentStreamRef.current = snapshot.torrentStream
+    setTorrentTimelineOffset(snapshot.torrentTimelineOffset)
+    if (resumePlayback) {
+      void videoRef.current?.play().catch(() => {})
+    }
+  }, [])
 
   const cancelSourceSwitch = useCallback(() => {
     switchGenRef.current += 1
     playbackRecoveryDeadlineRef.current?.cancel()
+    void torrentApi.cancelResolve?.()?.catch?.(() => {})
+    const wasAwaitingFallback = awaitingFallback
     setSwitchingSource(false)
     setAwaitingFallback(false)
+    setSwitchingStatus(null)
     setSwitchingError(null)
-    setHlsError('Automatic source switching was cancelled. Choose a source manually.')
-  }, [])
+    if (wasAwaitingFallback) {
+      setHlsError('Automatic source switching was cancelled. Choose a source manually.')
+    } else {
+      restorePreSwitchState(true)
+    }
+  }, [awaitingFallback, restorePreSwitchState])
 
   // A torrent stream is a progressive MP4 (remuxed or direct), not an HLS manifest: it carries the
   // ONE audio stream ffmpeg selected and no rendition metadata, so hls.js never fires
@@ -541,6 +666,7 @@ export function VideoPlayer({
     if ((selectedQuality?.releaseType === 'cam' || selectedQuality?.releaseType === 'telesync') && !window.confirm(t('player.camWarning'))) return
     playbackRecoveryDeadlineRef.current?.cancel()
     const previouslyPinned = userPinnedSourceRef.current
+    snapshotPreSwitchState()
 
     // An explicit pick (e.g. the user choosing the only black-and-white mirror) pins the
     // source so the auto-fallback never silently switches them back to a different one.
@@ -553,6 +679,7 @@ export function VideoPlayer({
     try { videoRef.current?.pause() } catch { /* noop */ }
     const gen = ++switchGenRef.current
     setSwitchingSource(true)
+    setSwitchingStatus(null)
     setSwitchingError(null)
     // Reset any runtime override; only a transcoded torrent (resolved below) re-enables it.
     setOverrideDuration(0)
@@ -578,15 +705,19 @@ export function VideoPlayer({
         // label the menu English. A multi-audio release with no remembered pick → '' (ffmpeg default).
         const declaredLang = (stream.audioLangs?.length ?? 0) === 1 ? normalizeLang(stream.audioLangs![0]!) : ''
         const wantLang = declaredLang || currentAudioLangRef.current
+        let magnetTimer: ReturnType<typeof setTimeout> | null = null
         const res = await Promise.race([
           torrentApi.resolve(playUrl, wantLang),
-          new Promise<Awaited<ReturnType<typeof torrentApi.resolve>>>((resolve) =>
-            setTimeout(() => resolve({ error: 'Torrent readiness timed out; choose another 1080p source.' }), 65_000),
-          ),
+          new Promise<Awaited<ReturnType<typeof torrentApi.resolve>>>((resolve) => {
+            magnetTimer = setTimeout(() => resolve({ error: 'Torrent readiness timed out; choose another 1080p source.' }), 22_000)
+          }),
         ])
+        if (magnetTimer) clearTimeout(magnetTimer)
         if (gen !== switchGenRef.current) return
         if (!res?.url) {
+          restorePreSwitchState(true)
           setSwitchingError(res?.error ? `Torrent: ${res.error}` : 'Could not start this torrent. Try another source.')
+          setSwitchingStatus(null)
           setSwitchingSource(false)
           setAwaitingFallback(false)
           return
@@ -617,40 +748,54 @@ export function VideoPlayer({
         await providersApi.registerStreamHeaders(playUrl, stream.headers).catch(() => {})
       }
       if (gen !== switchGenRef.current) return
+      preSwitchStateRef.current = null
       resetAudioForNonTorrentSource()
+      pinnedRetryCountRef.current = 0
+      mediaErrorCountRef.current = 0
+      networkErrorCountRef.current = 0
       setResumeAtSeconds(currentPos)
       setActiveStreamUrl(playUrl)
       setActiveHeaders(stream.headers)
       setActiveSourceId(providerId)
+      setSourceSwitchNonce((n) => n + 1)
+      setSwitchingStatus(null)
       setSwitchingSource(false)
-    setAwaitingFallback(false)
+      setAwaitingFallback(false)
       return
     }
 
     // Slow path: no cached stream — extract fresh from the provider
     const req = getStreamRequest()
     if (!req) {
+      restorePreSwitchState(true)
       setSwitchingError('Content is missing metadata IDs to request stream')
+      setSwitchingStatus(null)
       setSwitchingSource(false)
-    setAwaitingFallback(false)
+      setAwaitingFallback(false)
       return
     }
 
+    let streamTimer: ReturnType<typeof setTimeout> | null = null
     try {
       // Race the IPC call against a 20s timeout so the UI never hangs forever
-      const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 20_000))
+      const timeout = new Promise<null>((resolve) => {
+        streamTimer = setTimeout(() => resolve(null), 20_000)
+      })
       const result = await Promise.race([
         providersApi.getStream(providerId, req),
         timeout,
       ])
+      if (streamTimer) clearTimeout(streamTimer)
 
       // If the user cancelled while we were waiting, bail out silently
       if (gen !== switchGenRef.current) return
 
       if (!result) {
+        restorePreSwitchState(true)
         setSwitchingError('Timed out — server took too long to respond. Try another source.')
+        setSwitchingStatus(null)
         setSwitchingSource(false)
-    setAwaitingFallback(false)
+        setAwaitingFallback(false)
         return
       }
 
@@ -658,8 +803,8 @@ export function VideoPlayer({
         const winningStream = result.streams[0]
         const freshReleaseType = winningStream.qualityInfo?.releaseType
         if ((freshReleaseType === 'cam' || freshReleaseType === 'telesync') && !window.confirm(t('player.camWarning'))) {
+          restorePreSwitchState(true)
           userPinnedSourceRef.current = previouslyPinned
-          void videoRef.current?.play().catch(() => {})
           return
         }
         const currentRequest = usePlayerStore.getState().request
@@ -688,21 +833,31 @@ export function VideoPlayer({
           await providersApi.registerStreamHeaders(winningStream.url, winningStream.headers).catch(() => {})
         }
         if (gen !== switchGenRef.current) return
+        preSwitchStateRef.current = null
         resetAudioForNonTorrentSource()
+        pinnedRetryCountRef.current = 0
+        mediaErrorCountRef.current = 0
+        networkErrorCountRef.current = 0
         setResumeAtSeconds(currentPos)
         setActiveStreamUrl(winningStream.url)
         setActiveHeaders(winningStream.headers)
         setActiveSourceId(providerId)
+        setSourceSwitchNonce((n) => n + 1)
       } else {
+        restorePreSwitchState(true)
         setSwitchingError(result?.error || 'Provider returned no working stream.')
       }
     } catch (err) {
-      if (gen !== switchGenRef.current) return
+      if (streamTimer) clearTimeout(streamTimer)
+      if (!mountedRef.current || gen !== switchGenRef.current) return
+      restorePreSwitchState(true)
       setSwitchingError(`Failed to switch stream: ${String(err)}`)
     } finally {
-      if (gen === switchGenRef.current) {
+      if (streamTimer) clearTimeout(streamTimer)
+      if (mountedRef.current && gen === switchGenRef.current) {
         setSwitchingSource(false)
-    setAwaitingFallback(false)
+        setAwaitingFallback(false)
+        setSwitchingStatus(null)
       }
     }
   }
@@ -725,13 +880,38 @@ export function VideoPlayer({
       networkErrorCountRef.current = 0
       return
     }
-    // The user pinned this source (only it has what they want). Never switch away — keep
-    // trying to recover the current stream instead (the key/segment loaders retry on their own).
     if (userPinnedSourceRef.current) {
-      console.warn(`[auto-fallback] ${reason} — source is user-pinned, retrying instead of switching`)
-      networkErrorCountRef.current = 0
-      try { hlsRef.current?.startLoad() } catch { /* noop */ }
-      return
+      // Allow at most 1 retry if the pinned source already proved playable mid-playback.
+      if (!initialLoadingRef.current && pinnedRetryCountRef.current < 1) {
+        console.warn(`[auto-fallback] ${reason} — source is user-pinned mid-playback, retrying once`)
+        pinnedRetryCountRef.current += 1
+        networkErrorCountRef.current = 0
+        try { hlsRef.current?.startLoad() } catch { /* noop */ }
+        return
+      }
+      if (activeSourceId) triedSourcesRef.current.add(activeSourceId)
+      const prevWorking = lastWorkingSourceRef.current
+      if (prevWorking && prevWorking.url !== activeStreamUrl) {
+        console.warn(`[auto-fallback] ${reason} — pinned source failed, restoring previous working source`)
+        preSwitchStateRef.current = null
+        userPinnedSourceRef.current = false
+        pinnedRetryCountRef.current = 0
+        mediaErrorCountRef.current = 0
+        networkErrorCountRef.current = 0
+        resetAudioForNonTorrentSource()
+        setAwaitingFallback(false)
+        setHlsError(null)
+        setInitialLoading(true)
+        setActiveStreamUrl(prevWorking.url)
+        setActiveHeaders(prevWorking.headers)
+        setActiveSourceId(prevWorking.providerId)
+        setSourceSwitchNonce((n) => n + 1)
+        setSwitchingError(t('player.sourceFailedRestored'))
+        return
+      }
+      console.warn(`[auto-fallback] ${reason} — pinned source failed without prior working source, unpinning`)
+      userPinnedSourceRef.current = false
+      pinnedRetryCountRef.current = 0
     }
     if (activeSourceId) triedSourcesRef.current.add(activeSourceId)
     // Auto-fallback only ever switches between EMBED sources (fast HLS). NEVER auto-switch into a
@@ -743,17 +923,25 @@ export function VideoPlayer({
       playbackRecoveryDeadlineRef.current?.cancel()
       console.warn(`[auto-fallback] ${reason} — switching to ${next.providerName} (${next.providerId})`)
       networkErrorCountRef.current = 0
+      mediaErrorCountRef.current = 0
+      pinnedRetryCountRef.current = 0
       setSwitchingError(null)
       handleSourceChange(next.providerId, true)
     } else {
-      console.warn(`[auto-fallback] ${reason} — no untried sources left`)
+      const hasSearchingSources = sourceStatuses.some((status) => status.state === 'searching')
+      console.warn(`[auto-fallback] ${reason} — no untried sources left (searching=${hasSearchingSources})`)
       setInitialLoading(false)
-      setHlsError(null)
-      setAwaitingFallback(true)
-      playbackRecoveryDeadlineRef.current?.start(() => {
+      if (hasSearchingSources) {
+        setHlsError(null)
+        setAwaitingFallback(true)
+        playbackRecoveryDeadlineRef.current?.start(() => {
+          setAwaitingFallback(false)
+          setHlsError('This title wouldn’t play on any available source. Please try again later or choose a source manually.')
+        }, 8000)
+      } else {
         setAwaitingFallback(false)
         setHlsError('This title wouldn’t play on any available source. Please try again later or choose a source manually.')
-      }, 8000)
+      }
     }
   }
   autoFallbackRef.current = autoFallback
@@ -787,7 +975,7 @@ export function VideoPlayer({
 
     // Initial load: no frame has played yet, so judge on elapsed time alone.
     if (initialLoading) {
-      const t = setTimeout(() => autoFallbackRef.current('initial-load timeout'), 25000)
+      const t = setTimeout(() => autoFallbackRef.current('initial-load timeout'), 15000)
       return () => clearTimeout(t)
     }
 
@@ -818,7 +1006,7 @@ export function VideoPlayer({
       }
     }, STEP)
     return () => clearInterval(iv)
-  }, [initialLoading, isBuffering, switchingSource, torrentSeeking, activeStreamUrl])
+  }, [initialLoading, isBuffering, switchingSource, torrentSeeking, activeStreamUrl, sourceSwitchNonce])
 
   // Resolve the HLS proxy port once per stream URL change. Torrent sources play from a
   // different local server, so never derive subtitle proxy port from activeStreamUrl alone.
@@ -917,7 +1105,7 @@ export function VideoPlayer({
   //   >=1000: external sideload → enable the matching <track>, disable everything else including HLS
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return
+    if (hasHlsError || !video) return
 
     const extIdSet = new Set(externalSubs.map((s) => s.id.toString()))
 
@@ -958,7 +1146,7 @@ export function VideoPlayer({
     return () => {
       video.textTracks.removeEventListener('addtrack', updateTracks)
     }
-  }, [currentSubtitle, externalSubs])
+  }, [currentSubtitle, externalSubs, hasHlsError])
 
   // Apply subtitle styling via dynamic ::cue CSS.
   // Sizes are calibrated so small/medium/large feel proportionally correct at full-screen.
@@ -990,7 +1178,7 @@ export function VideoPlayer({
   // Init HLS or direct video
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return
+    if (hasHlsError || !video) return
 
     setHlsError(null)
     setInitialLoading(true)
@@ -1005,8 +1193,14 @@ export function VideoPlayer({
       }
       video.play().catch(() => {})
     }
-    const handleDirectError: EventListener = () => setHlsError('Video failed to load. Try a different source.')
-    const handleFallbackError: EventListener = () => setHlsError('Stream failed to load. Try choosing a different source.')
+    const handleDirectError: EventListener = () => {
+      setInitialLoading(false)
+      setHlsError('Video failed to load. Try a different source.')
+    }
+    const handleFallbackError: EventListener = () => {
+      setInitialLoading(false)
+      setHlsError('Stream failed to load. Try choosing a different source.')
+    }
 
     // Detect if this is a direct video file (MP4/WebM) vs HLS manifest
     const isDirectVideo = (() => {
@@ -1023,6 +1217,9 @@ export function VideoPlayer({
       video.src = manifestUrl
       sourceListeners.listen('loadedmetadata', handleDirectMetadata, { once: true })
       sourceListeners.listen('error', handleDirectError, { once: true })
+      if (video.readyState >= 3) {
+        playWhenReady(new Event('canplay'))
+      }
       return () => {
         sourceListeners.clear()
         video.removeAttribute('src')
@@ -1050,6 +1247,7 @@ export function VideoPlayer({
         nudgeMaxRetry: 15,
         startPosition: resumeAtSeconds && resumeAtSeconds > 0 ? resumeAtSeconds : -1,
         startLevel: -1,
+        abrEwmaDefaultEstimate: 8_000_000,
         abrEwmaFastLive: 3.0,
         abrEwmaSlowLive: 9.0,
         abrEwmaFastVoD: 3.0,
@@ -1089,6 +1287,9 @@ export function VideoPlayer({
       // Play only after the browser signals it has enough data to start — avoids
       // bufferStalledError caused by calling play() before the first segment buffers.
       sourceListeners.listen('canplay', playWhenReady, { once: true })
+      if (video.readyState >= 3) {
+        playWhenReady(new Event('canplay'))
+      }
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         const mapped = data.levels.map((l) => ({
@@ -1127,23 +1328,29 @@ export function VideoPlayer({
           setCurrentAudioTrack(-1)
           return
         }
+        const resolvedTracks = tracks.map((t) => ({
+          ...t,
+          lang: normalizeLang(t.lang ?? '', t.name ?? ''),
+        }))
         // id stays the hls.js audioTrack index; the menu is ordered by language preference
-        // (English → Spanish → French → …) so the most-wanted dubs sit at the top.
+        // (active UI language → English → Spanish → French → …) so the most-wanted dubs sit at the top.
         const opts = tracks
-          .map((t, i) => ({ id: i, name: getCleanAudioName(t.name, t.lang ?? ''), lang: t.lang ?? '' }))
-          .sort((a, b) => audioLangRank(a.lang) - audioLangRank(b.lang))
+          .map((t, i) => ({ id: i, name: getCleanAudioName(t.name, t.lang ?? ''), lang: resolvedTracks[i]!.lang }))
+          .sort((a, b) => audioLangRank(a.lang, uiAudioLangRef.current) - audioLangRank(b.lang, uiAudioLangRef.current))
         setAudioTracks(opts)
 
-        // Decide which track plays. Priority: (1) re-select the user's previously chosen
-        // LANGUAGE if this manifest has it (survives source switches), (2) auto-select the
-        // most-preferred available language, (3) fall back to hls.js's default rendition.
+        // Decide which track plays. Priority: (1) preserve an explicit track selection on this stream,
+        // (2) re-select the user's previously chosen LANGUAGE if this manifest has it (survives source switches),
+        // (3) auto-select the most-preferred available language, (4) fall back to hls.js's default rendition.
+        const pinnedIdx = userSelectedAudioTrackRef.current
+        let idx = pinnedIdx >= 0 && pinnedIdx < tracks.length ? pinnedIdx : -1
         const wantLang = currentAudioLangRef.current
-        let idx = wantLang ? tracks.findIndex((t) => normalizeLang(t.lang ?? '') === wantLang) : -1
-        if (idx < 0) idx = preferredAudioIndex(tracks)
+        if (idx < 0 && wantLang) idx = resolvedTracks.findIndex((t) => t.lang === wantLang)
+        if (idx < 0) idx = preferredAudioIndex(resolvedTracks, uiAudioLangRef.current)
         if (idx < 0) idx = hls.audioTrack >= 0 ? hls.audioTrack : 0
         hls.audioTrack = idx
         setCurrentAudioTrack(idx)
-        currentAudioLangRef.current = normalizeLang(tracks[idx]?.lang ?? '')
+        currentAudioLangRef.current = resolvedTracks[idx]?.lang ?? ''
       })
 
       // Keep UI state in sync if hls.js switches the audio track on its own. `hls.audioTrack`
@@ -1214,20 +1421,32 @@ export function VideoPlayer({
           return
         }
         switch (data.type) {
-          case Hls.ErrorTypes.NETWORK_ERROR:
-            // Try to recover a couple of times; if the source keeps failing to
-            // deliver segments (e.g. a CDN returning empty ranges), stop looping and
-            // fall back to the next collected source instead of spinning forever.
-            networkErrorCountRef.current++
-            if (networkErrorCountRef.current > 2) {
+          case Hls.ErrorTypes.NETWORK_ERROR: {
+            const httpCode = data.response?.code
+            const isTerminalHttp = httpCode === 403 || httpCode === 404 || httpCode === 410
+            const isManifestFailure = Boolean(data.details) && (
+              data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR
+            )
+            // Fast-fail dead manifests/terminal HTTP errors or persistent segment loops
+            // straight to fallback instead of spinning endlessly on "Loading video…".
+            networkErrorCountRef.current += 1
+            if (isTerminalHttp || (isManifestFailure && networkErrorCountRef.current >= 1) || networkErrorCountRef.current > 2) {
               autoFallbackRef.current('fatal network error')
             } else {
               hls.startLoad()
             }
             break
+          }
           case Hls.ErrorTypes.MEDIA_ERROR:
-            // Try to recover media errors
-            hls.recoverMediaError()
+            // Cap media error recovery attempts before escalating so broken codecs/tracks
+            // never trap the player in an infinite recoverMediaError() loop.
+            mediaErrorCountRef.current += 1
+            if (mediaErrorCountRef.current > 2) {
+              autoFallbackRef.current('fatal media error')
+            } else {
+              hls.recoverMediaError()
+            }
             break
           default:
             // hls.js can't handle this URL — try native <video> as a last resort
@@ -1246,6 +1465,9 @@ export function VideoPlayer({
       video.src = manifestUrl
       sourceListeners.listen('loadedmetadata', playWhenReady)
       sourceListeners.listen('error', handleDirectError)
+      if (video.readyState >= 3) {
+        playWhenReady(new Event('canplay'))
+      }
     }
 
     return () => {
@@ -1256,7 +1478,7 @@ export function VideoPlayer({
       hlsRef.current?.destroy()
       hlsRef.current = null
     }
-  }, [activeStreamUrl, resumeAtSeconds, content.id, episode?.id, profileId, session.sessionId])
+  }, [activeStreamUrl, resumeAtSeconds, content.id, episode?.id, profileId, session.sessionId, hasHlsError, sourceSwitchNonce])
 
   // Bind to the rendered video so recovery from an error panel also observes the new element.
   const updateDecodedDimensions = (event: React.SyntheticEvent<HTMLVideoElement>) => {
@@ -1268,7 +1490,7 @@ export function VideoPlayer({
   // Video event listeners
   useEffect(() => {
     const video = videoRef.current
-    if (!video) return
+    if (hasHlsError || !video) return
 
     // Sync initial states from video element on mount or url change
     setIsPlaying(!video.paused)
@@ -1297,20 +1519,33 @@ export function VideoPlayer({
       setIsBuffering(false)
     }
 
-    const onPlay = () => setIsPlaying(true)
-    const onPause = () => { setIsPlaying(false); clearBuffering() }
-    // First frame is actually rendering — drop the loading overlays and reset the
-    // network-error streak (the source is clearly working now).
-    const onPlaying = () => {
+    const markSourceWorking = () => {
       const recovery = getPlaybackRecoveryPatch('playing')
       playbackRecoveryDeadlineRef.current?.markPlaying()
-      setIsPlaying(true)
       setInitialLoading(recovery.initialLoading)
       setAwaitingFallback(recovery.awaitingFallback)
       setHlsError(recovery.hlsError)
       clearBuffering()
       setTorrentSeeking(false)
       networkErrorCountRef.current = 0
+      mediaErrorCountRef.current = 0
+      pinnedRetryCountRef.current = 0
+      if (!torrentStreamRef.current) {
+        lastWorkingSourceRef.current = {
+          providerId: activeSourceIdRef.current,
+          url: activeStreamUrlRef.current,
+          headers: activeHeadersRef.current,
+        }
+      }
+    }
+
+    const onPlay = () => setIsPlaying(true)
+    const onPause = () => { setIsPlaying(false); clearBuffering() }
+    // First frame is actually rendering — drop the loading overlays and reset the
+    // network/media-error streaks (the source is clearly working now).
+    const onPlaying = () => {
+      setIsPlaying(true)
+      markSourceWorking()
     }
     // A seeked remux has produced decodable data — the watchdogs can resume judging this source.
     const onCanPlay = () => { clearBuffering(); setTorrentSeeking(false) }
@@ -1327,16 +1562,14 @@ export function VideoPlayer({
     const onSeeking = () => showBufferingSoon()
     const onStalled = () => showBufferingSoon()
     const onTimeUpdate = () => {
+      if (initialLoadingRef.current && video.currentTime > 0 && !video.paused) {
+        markSourceWorking()
+      }
       const offset = torrentStreamRef.current?.transcoded ? torrentTimelineOffsetRef.current : 0
       const displayTime = video.currentTime + offset
       setCurrentTime(displayTime)
       if (video.buffered.length > 0) {
         setBuffered(video.buffered.end(video.buffered.length - 1) + offset)
-      }
-
-      const total = overrideDurationRef.current > 0 ? overrideDurationRef.current : video.duration
-      if (nextEpisode && total > 0 && total - displayTime < 30) {
-        setShowNextEpisode(true)
       }
     }
     const onDurationChange = () => setDuration(isNaN(video.duration) ? 0 : video.duration)
@@ -1350,7 +1583,11 @@ export function VideoPlayer({
         autoFallbackRef.current('restricted or placeholder video detected')
       }
     }
-    const onVolumeChange = () => { setIsMuted(video.muted); setVolume(video.volume) }
+    const onVolumeChange = () => {
+      if (video.volume > 0) audibleVolumeRef.current = video.volume
+      setIsMuted(video.muted)
+      setVolume(video.volume)
+    }
 
     video.addEventListener('play', onPlay)
     video.addEventListener('pause', onPause)
@@ -1383,7 +1620,7 @@ export function VideoPlayer({
         bufferingTimerRef.current = null
       }
     }
-  }, [nextEpisode, activeStreamUrl, knownRuntimeSecs])
+  }, [activeStreamUrl, knownRuntimeSecs, hasHlsError])
 
   // Heartbeat every 10s
   useEffect(() => {
@@ -1463,22 +1700,28 @@ export function VideoPlayer({
     return () => { if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current) }
   }, [resetControlsTimeout])
 
-  // Recovering from a Stream Error opens the settings menu (see the hlsError screen). The video is
-  // paused/dead at that point, so PIN the controls open instead of letting the 3s auto-hide fade
-  // the menu out from under the user. Normal mouse movement resumes the auto-hide cycle.
-  useEffect(() => {
-    if (openSettingsSignal > 0) {
-      setShowControls(true)
-      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current)
-    }
-  }, [openSettingsSignal])
-
-  const handlePlayPause = () => {
+  const handlePlayPause = useCallback(() => {
     const video = videoRef.current
     if (!video) return
-    isPlaying ? video.pause() : video.play()
-  }
-  const handleMute = () => { if (videoRef.current) videoRef.current.muted = !isMuted }
+    if (!video.paused) {
+      video.pause()
+      setIsPlaying(false)
+    } else {
+      void video.play().then(() => setIsPlaying(true)).catch(() => {
+        try { hlsRef.current?.startLoad() } catch { /* noop */ }
+      })
+    }
+  }, [])
+  const handleMute = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (video.volume === 0) {
+      video.volume = audibleVolumeRef.current
+      video.muted = false
+    } else {
+      video.muted = !video.muted
+    }
+  }, [])
   const handleVolumeChange = (v: number) => {
     if (videoRef.current) { videoRef.current.volume = v; videoRef.current.muted = v === 0 }
   }
@@ -1517,28 +1760,49 @@ export function VideoPlayer({
     video.currentTime = target
   }, [])
 
+  const handleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) containerRef.current?.requestFullscreen()
+    else document.exitFullscreen()
+  }, [])
+
   useEffect(() => {
+    const onFullscreenChange = () => setIsFullscreen(Boolean(containerRef.current && document.fullscreenElement === containerRef.current))
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
+  useEffect(() => {
+    if (embedded) return
     const onKey = (e: KeyboardEvent) => {
       const video = videoRef.current
-      if (!video) return
-      resetControlsTimeout()
+      if (!video || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.target instanceof Element && (
+        e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') ||
+        (e.key !== 'Escape' && e.target.closest('button, a[href], [role="button"], [role="slider"]'))
+      )) return
       const max = overrideDurationRef.current > 0
         ? overrideDurationRef.current
         : (isNaN(video.duration) ? 0 : video.duration)
       switch (e.key) {
-        case ' ': case 'k': e.preventDefault(); isPlaying ? video.pause() : video.play(); break
+        case ' ': case 'k': handlePlayPause(); break
         case 'ArrowLeft': handleSeek(Math.max(0, currentTimeRef.current - 10)); break
         case 'ArrowRight': handleSeek(max > 0 ? Math.min(max, currentTimeRef.current + 10) : currentTimeRef.current + 10); break
         case 'ArrowUp': video.volume = Math.min(1, video.volume + 0.1); break
         case 'ArrowDown': video.volume = Math.max(0, video.volume - 0.1); break
-        case 'm': video.muted = !video.muted; break
+        case 'm': handleMute(); break
         case 'f': handleFullscreen(); break
-        case 'Escape': onClose(); break
+        case 'Escape':
+          if (document.fullscreenElement) break
+          onClose()
+          return
+        default: return
       }
+      e.preventDefault()
+      resetControlsTimeout()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isPlaying, resetControlsTimeout, onClose, handleSeek])
+  }, [embedded, resetControlsTimeout, onClose, handleSeek, handlePlayPause, handleFullscreen, handleMute])
 
   const handleLevelChange = (l: number) => { if (hlsRef.current) hlsRef.current.currentLevel = l; setCurrentLevel(l) }
   // Switch the active audio language. id is the hls.js audioTrack index (-1 = original/default).
@@ -1548,14 +1812,25 @@ export function VideoPlayer({
     const hls = hlsRef.current
     if (!hls) { setCurrentAudioTrack(id); return }
     const tracks = hls.audioTracks ?? []
+    const resolvedTracks = tracks.map((t) => ({
+      ...t,
+      lang: normalizeLang(t.lang ?? '', t.name ?? ''),
+    }))
     let next = id
     if (next < 0 || next >= tracks.length) {
-      next = preferredAudioIndex(tracks)
+      next = preferredAudioIndex(resolvedTracks, uiAudioLang)
       if (next < 0) next = tracks.length > 0 ? 0 : -1
     }
-    if (next >= 0) hls.audioTrack = next
+    const prevTrack = hls.audioTrack
+    if (next >= 0) {
+      userSelectedAudioTrackRef.current = next
+      hls.audioTrack = next
+      if (next !== prevTrack && videoRef.current && videoRef.current.readyState >= 1) {
+        try { videoRef.current.currentTime = videoRef.current.currentTime } catch { /* noop */ }
+      }
+    }
     setCurrentAudioTrack(next)
-    currentAudioLangRef.current = next >= 0 ? normalizeLang(tracks[next]?.lang ?? '') : ''
+    currentAudioLangRef.current = next >= 0 ? (resolvedTracks[next]?.lang ?? '') : ''
   }
 
   // Play a dub in the requested language, trying every collected source that carries it — in
@@ -1568,9 +1843,10 @@ export function VideoPlayer({
   // providers — we route to a source that genuinely ships the dub (DN-041).
   const tryPlayDub = async (lang: string, preferredSourceId?: string) => {
     const norm = normalizeLang(lang)
+    if (!norm) return
     const candidates = allStreams
       .filter((s) => s.providerId !== activeSourceId
-        && (s.streams[0]?.audioLangs ?? []).map(normalizeLang).includes(norm))
+        && (s.streams[0]?.audioLangs ?? []).map((code) => normalizeLang(code)).includes(norm))
       .sort((a, b) => {
         if (preferredSourceId) {
           if (a.providerId === preferredSourceId) return -1
@@ -1579,9 +1855,19 @@ export function VideoPlayer({
         // Embeds before torrents; keep discovery order within each group.
         return Number(a.providerId.startsWith('p2p-')) - Number(b.providerId.startsWith('p2p-'))
       })
-      .slice(0, 6)
-    if (candidates.length === 0) return
+      .slice(0, 4)
 
+    const hasNonP2pCandidate = candidates.some((c) => !c.providerId.startsWith('p2p-'))
+    const streamReq = getStreamRequest()
+    const canProbeVixsrc = !hasNonP2pCandidate
+      && activeSourceId !== 'vixsrc'
+      && !allStreams.some((s) => s.providerId === 'vixsrc')
+      && !sourceStatuses.some((s) => s.providerId === 'vixsrc' && (s.state === 'available' || s.state === 'unavailable' || s.state === 'timed-out'))
+      && typeof providersApi.getStream === 'function'
+      && !!streamReq
+    if (candidates.length === 0 && !canProbeVixsrc) return
+
+    snapshotPreSwitchState()
     userPinnedSourceRef.current = true
     currentAudioLangRef.current = norm
     const langLabel = getCleanAudioName('', norm)
@@ -1590,29 +1876,79 @@ export function VideoPlayer({
     try { videoRef.current?.pause() } catch { /* noop */ }
     const gen = ++switchGenRef.current
     setSwitchingSource(true)
+    setSwitchingStatus(null)
     setSwitchingError(null)
     setOverrideDuration(0)
     torrentStreamRef.current = null
     setTorrentSeeking(false)
     setTorrentTimelineOffset(0)
 
+    const totalAttempts = candidates.length + (canProbeVixsrc ? 1 : 0)
+
+    if (canProbeVixsrc && streamReq) {
+      setSwitchingStatus(t('player.tryingAudioSource', { lang: langLabel, current: 1, total: totalAttempts }))
+      let vixTimer: ReturnType<typeof setTimeout> | null = null
+      try {
+        const vixResult = await Promise.race([
+          providersApi.getStream('vixsrc', { ...streamReq, audioLang: norm }),
+          new Promise<null>((resolve) => {
+            vixTimer = setTimeout(() => resolve(null), 8_000)
+          }),
+        ])
+        if (vixTimer) clearTimeout(vixTimer)
+        if (gen !== switchGenRef.current) return
+        const vixStream = vixResult?.streams?.[0]
+        if (vixResult && vixStream?.url) {
+          const declared = (vixStream.audioLangs ?? []).map((code) => normalizeLang(code)).filter(Boolean)
+          if (declared.includes(norm)) {
+            if (vixStream.headers && Object.keys(vixStream.headers).length > 0) {
+              await providersApi.registerStreamHeaders(vixStream.url, vixStream.headers).catch(() => {})
+            }
+            if (gen !== switchGenRef.current) return
+            preSwitchStateRef.current = null
+            resetAudioForNonTorrentSource()
+            pinnedRetryCountRef.current = 0
+            mediaErrorCountRef.current = 0
+            networkErrorCountRef.current = 0
+            setResumeAtSeconds(currentPos)
+            setActiveStreamUrl(vixStream.url)
+            setActiveHeaders(vixStream.headers)
+            setActiveSourceId(vixResult.providerId || 'vixsrc')
+            setSourceSwitchNonce((n) => n + 1)
+            setSwitchingError(null)
+            setSwitchingStatus(null)
+            setSwitchingSource(false)
+            setAwaitingFallback(false)
+            return
+          }
+        }
+      } catch {
+        if (vixTimer) clearTimeout(vixTimer)
+        if (gen !== switchGenRef.current) return
+      }
+    }
+
+    const attemptOffset = canProbeVixsrc ? 1 : 0
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i]!
       const stream = cand.streams[0]
       if (!stream) continue
       let playUrl = stream.url
+      setSwitchingStatus(t('player.tryingAudioSource', { lang: langLabel, current: i + 1 + attemptOffset, total: totalAttempts }))
 
       if (playUrl.startsWith('magnet:')) {
-        if (i > 0) setSwitchingError(`Trying another ${langLabel} source…`)
-        const res = await torrentApi.resolve(playUrl, norm)
+        let timer: ReturnType<typeof setTimeout> | null = null
+        const res = await Promise.race([
+          torrentApi.resolve(playUrl, norm),
+          new Promise<Awaited<ReturnType<typeof torrentApi.resolve>>>((resolve) => {
+            timer = setTimeout(() => resolve({ error: 'Torrent readiness timed out' }), 15_000)
+          }),
+        ])
+        if (timer) clearTimeout(timer)
         if (gen !== switchGenRef.current) return
         if (!res?.url) {
           // No peers / failed — try the next collected release of the same language.
-          if (i < candidates.length - 1) continue
-          setSwitchingError(res?.error ? `Torrent: ${res.error}` : `No working ${langLabel} source found.`)
-          setSwitchingSource(false)
-    setAwaitingFallback(false)
-          return
+          continue
         }
         // The release ADVERTISED this dub; the resolver checked whether the file actually carries
         // it. Torrentio's language flags frequently come from SUBTITLE tracks, so a "Spanish"
@@ -1620,11 +1956,7 @@ export function VideoPlayer({
         // release that claims the dub rather than playing English under a Spanish label.
         // A resolver that couldn't read the file reports the requested language and is accepted.
         if (res.audioLang && res.audioLang !== norm) {
-          if (i < candidates.length - 1) continue
-          setSwitchingError(`No available source actually carries ${langLabel} audio for this title.`)
-          setSwitchingSource(false)
-          setAwaitingFallback(false)
-          return
+          continue
         }
         const baseUrl = res.url.split('?')[0]!
         torrentStreamRef.current = { baseUrl, transcoded: !!res.transcoded }
@@ -1639,16 +1971,35 @@ export function VideoPlayer({
         await providersApi.registerStreamHeaders(playUrl, stream.headers).catch(() => {})
       }
       if (gen !== switchGenRef.current) return
+      preSwitchStateRef.current = null
       resetAudioForNonTorrentSource()
+      pinnedRetryCountRef.current = 0
+      mediaErrorCountRef.current = 0
+      networkErrorCountRef.current = 0
       setResumeAtSeconds(currentPos)
       setActiveStreamUrl(playUrl)
       setActiveHeaders(stream.headers)
       setActiveSourceId(cand.providerId)
+      setSourceSwitchNonce((n) => n + 1)
       setSwitchingError(null)
+      setSwitchingStatus(null)
       setSwitchingSource(false)
-    setAwaitingFallback(false)
+      setAwaitingFallback(false)
       return
     }
+
+    if (gen !== switchGenRef.current) return
+    restorePreSwitchState(true)
+    const matchingSub = subtitleTracks.find((sub) => normalizeLang(sub.lang, sub.name) === norm)
+    if (matchingSub) {
+      handleSubtitleChange(matchingSub.id)
+      setSwitchingError(t('player.dubFallbackWithSubtitles', { lang: langLabel }))
+    } else {
+      setSwitchingError(t('player.dubUnavailableRestored', { lang: langLabel }))
+    }
+    setSwitchingSource(false)
+    setAwaitingFallback(false)
+    setSwitchingStatus(null)
   }
 
   // Select a dub that lives on a DIFFERENT collected source (cross-provider language switch).
@@ -1662,9 +2013,24 @@ export function VideoPlayer({
   // so the Audio menu can offer "more languages" sourced from a different provider. Deduped by
   // language and ordered by the same preference list as in-source tracks.
   const crossSourceAudio = useMemo(() => {
-    const seen = new Set(audioTracks.map((t) => normalizeLang(t.lang)))
+    const seen = new Set(audioTracks.map((t) => normalizeLang(t.lang, t.name)).filter(Boolean))
+    if (audioTracks.length === 0) {
+      if (currentAudioLangRef.current) {
+        const currentNorm = normalizeLang(currentAudioLangRef.current)
+        if (currentNorm) seen.add(currentNorm)
+      }
+      const activeStream = allStreams.find((s) => s.providerId === activeSourceId)
+      const activeLangs = activeStream?.streams[0]?.audioLangs ?? []
+      if (activeLangs.length === 1) {
+        const activeNorm = normalizeLang(activeLangs[0]!)
+        if (activeNorm) seen.add(activeNorm)
+      }
+    }
+    const orderedStreams = [...allStreams].sort(
+      (a, b) => Number(a.providerId.startsWith('p2p-')) - Number(b.providerId.startsWith('p2p-')),
+    )
     const out: Array<{ lang: string; label: string; sourceId: string; sourceName: string }> = []
-    for (const s of allStreams) {
+    for (const s of orderedStreams) {
       if (s.providerId === activeSourceId) continue
       for (const code of s.streams[0]?.audioLangs ?? []) {
         const norm = normalizeLang(code)
@@ -1678,8 +2044,8 @@ export function VideoPlayer({
         })
       }
     }
-    return out.sort((a, b) => audioLangRank(a.lang) - audioLangRank(b.lang))
-  }, [audioTracks, allStreams, activeSourceId, sources])
+    return out.sort((a, b) => audioLangRank(a.lang, uiAudioLang) - audioLangRank(b.lang, uiAudioLang))
+  }, [audioTracks, allStreams, activeSourceId, sources, uiAudioLang])
 
   // Source switching is for ordinary embed/debrid mirrors. Built-in P2P releases are language
   // implementations, not servers: expose them only through the Audio menu so users choose the dub
@@ -1737,8 +2103,12 @@ export function VideoPlayer({
     }
     const domCues = track?.cues
     if (!domCues || domCues.length === 0) {
+      if (autoSyncResetTimerRef.current) clearTimeout(autoSyncResetTimerRef.current)
       setAutoSyncState('fail')
-      window.setTimeout(() => setAutoSyncState('idle'), 3500)
+      autoSyncResetTimerRef.current = setTimeout(() => {
+        autoSyncResetTimerRef.current = null
+        if (mountedRef.current) setAutoSyncState('idle')
+      }, 3500)
       return
     }
 
@@ -1753,12 +2123,16 @@ export function VideoPlayer({
     if (video.paused) video.play().catch(() => {})
 
     autoSyncAbortRef.current?.abort()
+    if (autoSyncResetTimerRef.current) {
+      clearTimeout(autoSyncResetTimerRef.current)
+      autoSyncResetTimerRef.current = null
+    }
     const controller = new AbortController()
     autoSyncAbortRef.current = controller
     setAutoSyncState('running')
     try {
       const result = await autoSyncSubtitles(video, cues, { signal: controller.signal })
-      if (controller.signal.aborted) return
+      if (!mountedRef.current || controller.signal.aborted) return
       if (result) {
         setSubtitleOffset(result.offset)
         setAutoSyncState('done')
@@ -1766,20 +2140,40 @@ export function VideoPlayer({
         setAutoSyncState('fail')
       }
     } catch {
-      if (!controller.signal.aborted) setAutoSyncState('fail')
+      if (mountedRef.current && !controller.signal.aborted) setAutoSyncState('fail')
     } finally {
       if (autoSyncAbortRef.current === controller) autoSyncAbortRef.current = null
-      window.setTimeout(() => setAutoSyncState((s) => (s === 'running' ? s : 'idle')), 3500)
+      if (mountedRef.current && !controller.signal.aborted) {
+        autoSyncResetTimerRef.current = setTimeout(() => {
+          autoSyncResetTimerRef.current = null
+          if (mountedRef.current) setAutoSyncState((s) => (s === 'running' ? s : 'idle'))
+        }, 3500)
+      }
     }
   }, [currentSubtitle, subtitleOffset, externalSubs])
 
-  // Abort any in-flight analysis on unmount.
-  useEffect(() => () => autoSyncAbortRef.current?.abort(), [])
+  // Abort any in-flight source switches or analysis and clear timers on unmount.
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      switchGenRef.current += 1
+      autoSyncAbortRef.current?.abort()
+      if (autoSyncResetTimerRef.current) {
+        clearTimeout(autoSyncResetTimerRef.current)
+        autoSyncResetTimerRef.current = null
+      }
+    }
+  }, [])
 
-  const handleFullscreen = () => {
-    if (!document.fullscreenElement) containerRef.current?.requestFullscreen()
-    else document.exitFullscreen()
+  const dismissNextEpisodePrompt = () => {
+    setDismissedNextEpisodeKey(nextEpisodePromptKey)
   }
+  const timelineDuration = overrideDuration > 0 ? overrideDuration : duration
+  const creditsStartSecs = episode?.creditsStartSecs ?? content.creditsStartSecs ?? null
+  const nearEnd = Number.isFinite(timelineDuration) && timelineDuration > 0 && timelineDuration - currentTime < 30
+  const inCredits = creditsStartSecs !== null && currentTime >= creditsStartSecs
+  const showNextEpisode = Boolean(onNextEpisode && nextEpisodePromptKey && dismissedNextEpisodeKey !== nextEpisodePromptKey && (nearEnd || inCredits))
 
   // HLS error state. "Choose another source" must NOT close the player (that dumped the user back
   // to the detail page — see bug report). It clears the error, drops the loading overlay, and asks
@@ -1796,18 +2190,25 @@ export function VideoPlayer({
       <div className={`${embedded ? 'absolute' : 'fixed'} inset-0 bg-black z-50 flex items-center justify-center`}>
         <div className="text-center max-w-md px-6">
           <p className="text-white/50 text-4xl mb-4">⚠</p>
-          <p className="text-white font-semibold mb-2">{t('player.streamError')}</p>
-          <p className="text-white/60 text-sm mb-6">{hlsError}</p>
+          <div role="alert">
+            <p className="mb-2 font-semibold text-white">{t('player.streamError')}</p>
+            <p className="mb-6 text-sm text-white/75">{hlsError}</p>
+          </div>
           <button
+            type="button"
             onClick={chooseAnotherSource}
-            className="bg-white/10 border border-white/20 text-white px-6 py-2.5 rounded-lg hover:bg-white/20 transition-colors"
+            className="cursor-pointer rounded-lg border border-white/20 bg-white/10 px-6 py-2.5 text-white hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
           >
-            ← {t('player.chooseAnotherSource')}
+            {t('player.chooseAnotherSource')}
           </button>
         </div>
       </div>
     )
   }
+
+  const episodeSeason = episode
+    ? content.seasons.find((season) => season.episodes.some((item) => item.id === episode.id))?.seasonNumber
+    : undefined
 
   return (
     <div
@@ -1816,30 +2217,29 @@ export function VideoPlayer({
       onMouseMove={resetControlsTimeout}
       onClick={resetControlsTimeout}
     >
-      {/* Close button (hidden in PiP — the PiP chrome supplies its own) */}
       {!embedded && (
-      <button
-        onClick={onClose}
-        className={`absolute top-4 right-4 z-30 text-white/70 hover:text-white transition-opacity duration-300 flex items-center justify-center ${showControls ? 'opacity-100' : 'opacity-0'}`}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
-      </button>
-      )}
-
-      {/* Title */}
-      {!embedded && (
-      <div className={`absolute top-4 left-4 z-30 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}`}>
-        <p className="text-white font-semibold">{content.title}</p>
-        {episode && (
-          <p className="text-white/60 text-sm">
-            S{content.seasons.find((s) => s.episodes.some((e) => e.id === episode.id))?.seasonNumber}
-            E{episode.episodeNumber} — {episode.title}
-          </p>
-        )}
-      </div>
+        <div className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-3 bg-gradient-to-b from-[#100c19]/90 to-transparent px-3 pb-10 pt-4 focus-within:!opacity-100 motion-safe:transition-opacity sm:gap-4 sm:px-6 lg:px-10 ${showControls ? 'opacity-100' : 'opacity-0'}`}>
+          <button
+            type="button"
+            aria-label={t('common.back')}
+            onClick={onClose}
+            onFocus={pinControls}
+            onBlur={resumeControlsAutoHide}
+            className={`grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-km-surface/85 text-[var(--km-text)] hover:bg-[var(--km-control)] focus-visible:pointer-events-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--km-cyan)] ${showControls ? 'pointer-events-auto' : ''}`}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+              <path d="m14 6-6 6 6 6M8 12h12" />
+            </svg>
+          </button>
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-[#e8dff3] sm:text-lg">{content.title}</p>
+            {episode && (
+              <p className="truncate text-xs text-[#c5bad1] sm:text-sm">
+                {episodeSeason !== undefined && `S${episodeSeason}`}E{episode.episodeNumber}{episode.title && ` · ${episode.title}`}
+              </p>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Initial buffering overlay — shown until the first frame plays so the
@@ -1867,8 +2267,11 @@ export function VideoPlayer({
       {(switchingSource || awaitingFallback) && (
         <div className="absolute inset-0 bg-black/80 backdrop-blur-sm z-40 flex flex-col items-center justify-center pointer-events-auto">
           <div className="w-10 h-10 border-2 border-white/20 border-t-violet-500 rounded-full animate-spin mb-4" />
-          <p className="text-white text-sm font-semibold mb-5">{awaitingFallback ? t('player.findingAnotherSource') : t('player.switchingSource')}</p>
+          <p className="text-white text-sm font-semibold mb-5">
+            {switchingStatus || (awaitingFallback ? t('player.findingAnotherSource') : t('player.switchingSource'))}
+          </p>
           <button
+            type="button"
             onClick={cancelSourceSwitch}
             className="px-5 py-2 text-xs font-semibold text-white/80 bg-white/10 border border-white/20 rounded-lg hover:bg-white/20 hover:text-white transition-all duration-200"
           >
@@ -1916,21 +2319,21 @@ export function VideoPlayer({
       {showNextEpisode && nextEpisode && (
         <NextEpisodeOverlay
           nextEpisode={nextEpisode}
-          onPlay={() => { setShowNextEpisode(false); onNextEpisode?.(nextEpisode) }}
-          onDismiss={() => setShowNextEpisode(false)}
-          autoplayEnabled={autoplayNextEpisode}
+          onPlay={() => { dismissNextEpisodePrompt(); onNextEpisode?.(nextEpisode) }}
+          onDismiss={dismissNextEpisodePrompt}
+          autoplayEnabled={autoplayNextEpisode && nearEnd}
         />
       )}
 
       {!embedded && (
-      <div className={`transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+      <div className={`motion-safe:transition-opacity duration-300 focus-within:opacity-100 focus-within:pointer-events-auto ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
         <PlayerControls
           hls={hlsRef.current}
           isPlaying={isPlaying}
           isMuted={isMuted}
           volume={volume}
           currentTime={currentTime}
-          duration={overrideDuration > 0 ? overrideDuration : duration}
+          duration={timelineDuration}
           buffered={buffered}
           currentLevel={currentLevel}
           levels={levels}
@@ -1955,8 +2358,9 @@ export function VideoPlayer({
           onSubtitleChange={handleSubtitleChange}
           onSubtitleSizeChange={setSubtitleSize}
           onFullscreen={handleFullscreen}
+          isFullscreen={isFullscreen}
           introEndSecs={episode?.introEndSecs ?? content.introEndSecs ?? null}
-          creditsStartSecs={episode?.creditsStartSecs ?? content.creditsStartSecs ?? null}
+          creditsStartSecs={creditsStartSecs}
           sources={mergedSources}
           availableSourceIds={allStreams.filter((s) => !s.providerId.startsWith('p2p-')).map((s) => s.providerId)}
           sourceStatuses={sourceStatuses}
@@ -1970,9 +2374,10 @@ export function VideoPlayer({
           onSourceChange={handleSourceChange}
           switchingSource={switchingSource}
           nextEpisode={nextEpisode}
-          onNextEpisode={(ep) => { setShowNextEpisode(false); onNextEpisode?.(ep) }}
+          onNextEpisode={onNextEpisode ? (ep) => { dismissNextEpisodePrompt(); onNextEpisode(ep) } : undefined}
           onPip={onPip}
           openSettingsSignal={openSettingsSignal}
+          onSettingsSignalHandled={clearSettingsSignal}
           onInteractionStart={pinControls}
           onInteractionEnd={resumeControlsAutoHide}
         />

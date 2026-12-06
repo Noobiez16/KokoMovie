@@ -16,6 +16,7 @@ export function UpdateNotification() {
   const [version, setVersion] = useState<string | null>(null)
   const [dismissed, setDismissed] = useState(false)
   const [installing, setInstalling] = useState(false)
+  const [installError, setInstallError] = useState(false)
 
   useEffect(() => {
     const offAvailable = window.electronAPI?.onUpdateAvailable((v) => {
@@ -28,6 +29,7 @@ export function UpdateNotification() {
       if (v) setVersion(v)
       setState('downloaded')
       setDismissed(false)
+      setInstallError(false)
     })
     return () => {
       offAvailable?.()
@@ -39,11 +41,14 @@ export function UpdateNotification() {
 
   const handleInstall = async () => {
     setInstalling(true)
+    setInstallError(false)
     try {
-      await window.electronAPI?.installUpdate()
+      if (!window.electronAPI) throw new Error('Updater unavailable')
+      await window.electronAPI.installUpdate()
     } catch {
       // quitAndInstall normally terminates the app; if it ever rejects, re-enable the button.
       setInstalling(false)
+      setInstallError(true)
     }
   }
 
@@ -55,10 +60,10 @@ export function UpdateNotification() {
   const changelogUrl = version ? `${REPO}/releases/tag/v${version}` : `${REPO}/releases`
 
   return (
-    <div className="fixed bottom-6 right-6 z-[100] w-80 max-w-[calc(100vw-3rem)] animate-slide-up">
-      <div className="rounded-2xl bg-gradient-to-br from-[#1a1230]/95 to-[#120d24]/95 border border-violet-500/30 ring-1 ring-violet-500/20 p-4 shadow-2xl shadow-violet-950/40 backdrop-blur-xl">
+    <div className="km-toast-enter fixed bottom-6 right-6 z-[100] w-80 max-w-[calc(100vw-3rem)]">
+      <div className="km-surface-glass overflow-hidden rounded-2xl p-4">
         <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600/30 to-fuchsia-600/20 text-violet-300 ring-1 ring-violet-500/20">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/25 via-fuchsia-500/15 to-teal-400/15 text-violet-200">
             {isReady ? (
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7" />
@@ -66,7 +71,7 @@ export function UpdateNotification() {
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
             ) : (
-              <svg className="animate-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg className="animate-spin motion-reduce:animate-none text-teal-300" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 12a9 9 0 1 1-6.219-8.56" />
               </svg>
             )}
@@ -75,52 +80,54 @@ export function UpdateNotification() {
           <div className="min-w-0 flex-1">
             {isReady ? (
               <>
-                <p className="text-sm font-semibold text-white">
+                <p role="status" className="text-sm font-semibold text-white">
                   {version ? t('updates.versionReady', { version }) : t('updates.downloaded')}
                 </p>
-                <p className="mt-0.5 text-xs text-purple-300">
+                <p className="mt-0.5 text-xs text-violet-200/75">
                   {t('updates.readyDescription')}
                 </p>
                 <a
                   href={changelogUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200 transition-colors"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-teal-300/90 hover:text-teal-200 transition-colors"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                   </svg>
                   {t('updates.whatsNew')}
                 </a>
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     onClick={handleInstall}
                     disabled={installing}
-                    className="rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white shadow-md shadow-violet-600/20 transition-all hover:from-violet-500 hover:to-fuchsia-500 hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+                    className="km-btn-primary rounded-lg px-3.5 py-1.5 text-xs disabled:opacity-60"
                   >
                     {installing ? t('updates.restarting') : t('updates.install')}
                   </button>
                   <button
                     onClick={() => setDismissed(true)}
-                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-purple-300 transition-colors hover:text-white"
+                    className="km-btn-ghost rounded-lg px-3 py-1.5 text-xs"
                   >
                     {t('updates.later')}
                   </button>
                 </div>
+                {installError && <p role="alert" className="mt-2 text-xs text-red-300">{t('updates.installError')}</p>}
               </>
             ) : (
               <>
                 <p className="text-sm font-semibold text-white">
                   {version ? t('updates.downloadingVersion', { version }) : t('updates.downloading')}
                 </p>
-                <p className="mt-0.5 text-xs text-purple-300">
+                <p className="mt-0.5 text-xs text-violet-200/75">
                   {t('updates.downloadingDescription')}
                 </p>
+                <progress aria-label={t('updates.downloading')} className="mt-2.5 block h-1.5 w-full overflow-hidden rounded-full accent-violet-400 motion-reduce:hidden" />
                 <a
                   href={changelogUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200 transition-colors"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-teal-300/90 hover:text-teal-200 transition-colors"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
@@ -135,7 +142,7 @@ export function UpdateNotification() {
             <button
               onClick={() => setDismissed(true)}
               aria-label={t('updates.dismiss')}
-              className="-mr-1 -mt-1 shrink-0 rounded-md p-1 text-purple-300 transition-colors hover:text-white"
+              className="-mr-1 -mt-1 shrink-0 rounded-md p-1 text-violet-200/70 transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />

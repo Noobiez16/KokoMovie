@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  PROGRESSIVE_1080P_UPGRADE_MS,
+  PROGRESSIVE_720P_UPGRADE_MS,
   createInitialSourceStatuses,
+  getProgressiveUpgradeWindowMs,
   normalizeSourceDiscoveryMode,
   rankSourceStatuses,
   shouldResolveAutomaticSource,
@@ -70,5 +73,33 @@ describe('provider source statuses', () => {
     expect(shouldResolveAutomaticSource('progressive', quality, statuses)).toBe(ready)
     expect(shouldResolveAutomaticSource('complete', quality, statuses)).toBe(false)
     expect(shouldResolveAutomaticSource('progressive', quality, [])).toBe(true)
+  })
+
+  it('computes tiered progressive upgrade windows for validated non-CAM streams', () => {
+    expect(PROGRESSIVE_1080P_UPGRADE_MS).toBe(2200)
+    expect(PROGRESSIVE_720P_UPGRADE_MS).toBe(8500)
+
+    const searching: ProviderSourceStatus[] = [{ providerId: 'pending', providerName: 'Pending', state: 'searching' }]
+    const finished: ProviderSourceStatus[] = [{ providerId: 'done', providerName: 'Done', state: 'available' }]
+    const makeQuality = (resolution: number, mediaValidated = true, releaseType: 'standard' | 'cam' | 'telesync' | 'unknown' = 'standard') => ({
+      ...classifySourceQuality({ url: 'https://x/a', resolution, mediaValidated }),
+      releaseType,
+    })
+
+    expect(getProgressiveUpgradeWindowMs('complete', makeQuality(2160), searching)).toBeNull()
+    expect(getProgressiveUpgradeWindowMs('complete', makeQuality(1080), finished)).toBeNull()
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(2160, false), searching)).toBeNull()
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(2160, true, 'cam'), searching)).toBeNull()
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(1080, true, 'telesync'), searching)).toBeNull()
+
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(2160), searching)).toBe(0)
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(1440), searching)).toBe(PROGRESSIVE_1080P_UPGRADE_MS)
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(1080), searching)).toBe(PROGRESSIVE_1080P_UPGRADE_MS)
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(720), searching)).toBe(PROGRESSIVE_720P_UPGRADE_MS)
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(480), searching)).toBeNull()
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(0), searching)).toBeNull()
+
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(720), finished)).toBe(0)
+    expect(getProgressiveUpgradeWindowMs('progressive', makeQuality(480), finished)).toBe(0)
   })
 })
