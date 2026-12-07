@@ -4,6 +4,7 @@ import type { Episode } from '../../api/catalog'
 import { NextEpisodeButton } from './NextEpisodeButton'
 import { SpinSwapIcon } from '../ui/SpinSwapIcon'
 import { useTranslation } from 'react-i18next'
+import { formatVideoQuality } from '../../lib/video-quality'
 
 const settingsCategories = ['audio', 'subtitles', 'quality', 'source'] as const
 type SettingsCategory = typeof settingsCategories[number]
@@ -185,12 +186,12 @@ export function PlayerControls({
   const measuredHeight = decodedHeight && decodedHeight > 0 ? decodedHeight : null
   // Keep original HLS indices even when sorted or when unknown levels are omitted.
   const visibleLevels = useMemo(() => {
-    const heights = new Set([720, 1080])
+    const heights = new Set([2160, 1080, 720])
     if (hasHlsQuality) levels.forEach((level) => { if (level.height > 0) heights.add(level.height) })
     else if (measuredHeight) heights.add(measuredHeight)
     return [...heights].sort((a, b) => b - a).map((height) => ({
       height,
-      idx: hasHlsQuality ? levels.findIndex((level) => level.height === height) : -1,
+      idx: hasHlsQuality ? levels.reduce((best, level, index) => level.height === height && (best < 0 || level.bitrate > levels[best]!.bitrate) ? index : best, -1) : -1,
       available: hasHlsQuality ? levels.some((level) => level.height === height) : measuredHeight === height,
     }))
   }, [hasHlsQuality, levels, measuredHeight])
@@ -213,7 +214,7 @@ export function PlayerControls({
 
   const hasQuality = hasHlsQuality || (!hls && measuredHeight !== null)
   const hasSources = sources.length > 0
-  const autoQualityName = `${t('player.auto')}${measuredHeight ? ` (${measuredHeight}p)` : ''}`
+  const autoQualityName = `${t('player.auto')}${measuredHeight ? ` (${formatVideoQuality(measuredHeight)})` : ''}`
   const activeCategory = menuView ?? 'audio'
 
   const optionClass = (active: boolean) =>
@@ -617,12 +618,12 @@ export function PlayerControls({
                             {currentLevel === -1 && <span className="text-[var(--km-cyan)] text-xs font-bold">✓</span>}
                           </button>}
                           {visibleLevels.map(({ height, idx, available }) => {
-                            const active = hasHlsQuality ? currentLevel === idx && idx >= 0 : measuredHeight === height
+                            const active = hasHlsQuality ? currentLevel >= 0 && levels[currentLevel]?.height === height : measuredHeight === height
                             return <button type="button" key={height} disabled={!hasHlsQuality || !available} aria-pressed={active}
-                              aria-label={`${height}p${!available ? ` ${t('player.qualityUnavailable')}` : active ? ' ✓' : ''}`}
+                              aria-label={`${formatVideoQuality(height)}${!available ? ` ${t('player.qualityUnavailable')}` : active ? ' ✓' : ''}`}
                               onClick={() => onLevelChange(idx)}
                               className={`${optionClass(active)} disabled:cursor-default ${!available ? 'opacity-40' : ''}`}>
-                              <span>{height}p</span>
+                              <span>{formatVideoQuality(height)}</span>
                               {!available && <span className="text-[10px]">{t('player.qualityUnavailable')}</span>}
                               {active && <span className="text-[var(--km-cyan)] text-xs font-bold">✓</span>}
                             </button>

@@ -2,35 +2,16 @@
 
 ## v2.2.0 navigation and playback
 
-Round 16 Windows release verification passed all 9/9 gates cleanly: `743` Vitest tests
-across `99` files (`0` failed, `0` skipped in `30.14s`, including `AppLoadingScreen.test.tsx`
-`6/6` fake-timer `1999ms`/`2000ms` post-`ended` boundary and dual-phase skip/cleanup tests),
-all `19` Electron end-to-end specs (`1.5m`: `dev-player-loading.spec.ts` `1/1`,
-`electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `2/2`, `platform-ui.spec.ts`
-`8/8`, `portable-download.spec.ts` `1/1`), production build (`189` Vite modules in `2.45s` +
-`tsc -p tsconfig.main.json`), TypeScript (`typecheck`), ESLint, `git diff --check`,
-license checks (`228` GPL-3.0-or-later packages + `3` LGPL FFmpeg targets), and
-`npm run audit:production` (`Production audit passed with no high or critical findings.`
-after migrating to `zod` `^4.6.7`, `react-router-dom` `7.18.7`, `cross-spawn@7.1.2`,
-`ws@7.5.14`/`8.23.1`, `ip-address` `^10.7.4` (`10.7.7`), and `ip: npm:@webpod/ip@0.6.1`).
+Post-merge `v2.1.0` + `v2.2.0` verification passed all release gates cleanly: `node scripts/verify-release-version.mjs` (`Verified release v2.2.0`), `git diff --check`, `npm run typecheck` (renderer, E2E, main), `npm run lint` (`0` errors/warnings), `npm test` (`107/107` files, `804/804` deterministic tests, `0` failed, `0` skipped in `30.06s`), `npm run audit:production` (`0` high or critical findings), `npm run check:licenses` (`228` compatible production packages + `3` LGPL FFmpeg targets), `npm run build` (`194` Vite modules transformed in `2.67s` + main `tsc`), `npm run verify:fuses --workspace=client`, and `npm run test:e2e --workspace=client` (`22/22` Electron E2E specs in `2.2m`: `dev-player-loading.spec.ts` `1/1`, `electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `3/3`, `platform-ui.spec.ts` `9/9`, `portable-download.spec.ts` `1/1`, `provider-switching.spec.ts` `1/1`). Pre-merge Round 16 passed `99/99` files (`743/743` tests) and `19/19` E2E specs.
 
-- `npm test` checks main-process lifecycle/cache bounds (`main-lifecycle-leaks.test.ts` 5 tests: diagnostics TTL/bounds, import timer cleanup, extractor abort listeners, stream-segment 502 cleanup, proxy tunnel teardown), scoped player recovery and unmount leak/race guards (`PlayerHost.test.tsx`, `VideoPlayer.test.tsx` provider-switch recovery + `streamTimer`/`autoSyncResetTimerRef` cleanup), credential hydration without keychain writes, Settings unmount safety (`settings-groups.test.tsx`), maturity filtering and certification deduplication, `.km-brand` hover video mounting and reduced-motion guard (`platform-navigation.test.tsx`), `AppLoadingScreen.test.tsx` 4.90s transparent echo intro + 2000ms post-intro loader skip/fallback/timer contracts, `ContentRow.test.tsx` (single-click scrolling, rapid stacked clicks, edge disabled states, reduced-motion scroll behavior), `hbo-series-detail.test.tsx` (cast portrait strip, monogram fallback, `raceWithTimeout` timer clear, `redactStreamUrlForLog` token redaction), and release metadata across both manifests and the lockfile.
-- `npm run build` followed by `npm run test:e2e --workspace=client` runs the desktop
-  suite using isolated profiles and local fixtures. The navigation test starts
-  with standard motion enabled, pauses the Movies catalog response, and checks
-  click-to-selection in under 300 ms for Movies, Series and Library. It also checks
-  that a hover requests data before navigation. The Electron boundary test checks
-  that the running app reports the version in the client manifest.
-- The Vite regression starts with an empty dependency cache, injects a 504 for the
-  HLS module, and verifies that reloading from the player alert fetches the module
-  successfully and decodes a local HLS fixture. The native playback cases decode
-  local 720p and 1080p video and check that the media element survives fullscreen
-  changes.
-
-If an existing development tab requests a stale dependency, restart the local Vite
-server and reload the tab. To regenerate the dependency cache in a renderer-only
-session, run `npm run dev --workspace=client -- --force`.
+- `npm test` checks main-process lifecycle/cache bounds (`main-lifecycle-leaks.test.ts` 5 tests: diagnostics TTL/bounds, import timer cleanup, extractor abort listeners, stream-segment 502 cleanup, proxy tunnel teardown), scoped player recovery and unmount leak/race guards (`PlayerHost.test.tsx`, `VideoPlayer.test.tsx` transactional switching + retry + CAM notices), Likes & personal suggestions (`like-button.test.tsx`, `likes-persistence.test.ts`, `personal-recommendations.test.ts`, `personal-recommendations-api.test.ts`), credential hydration without keychain writes, Settings unmount safety (`settings-groups.test.tsx`), maturity filtering and certification deduplication, `.km-brand` hover video mounting and reduced-motion guard (`platform-navigation.test.tsx`), `AppLoadingScreen.test.tsx` 4.90s transparent echo intro + 2000ms post-intro loader skip/fallback/timer contracts, `ContentRow.test.tsx` (single-click scrolling, rapid stacked clicks, edge disabled states, reduced-motion scroll behavior), `hbo-series-detail.test.tsx` (cast portrait strip, monogram fallback, `raceWithTimeout` timer clear, `redactStreamUrlForLog` token redaction), and release metadata (`runtime-hardening.test.ts`, `scripts/verify-release-version.mjs`).
+- `npm run build` followed by `npm run test:e2e --workspace=client` runs the desktop suite using isolated profiles and local fixtures across `dev-player-loading.spec.ts`, `electron-boundary.spec.ts`, `fullscreen-video.spec.ts` (`720p`, `1080p`, `4K`), `platform-ui.spec.ts`, `portable-download.spec.ts`, and `provider-switching.spec.ts`.
+- To regenerate the Vite dependency cache in a renderer-only session, run `npm run dev --workspace=client -- --force`.
 [Vite dependency prebundling](https://vite.dev/guide/dep-pre-bundling.html)
+
+## v2.1.0 Mac release preparation — 2026-10-26
+
+**Final pre-tag verification:** [40280426316](https://github.com/Noobiez16/KokoMovie/actions/runs/40280426316) passed the complete corrected workflow on source commit `d7161c1` (723 units, strict types/lint, audit, licenses, fuses, 20 Linux Electron tests, Windows NSIS, Linux x64/ARM64 AppImage/deb, and macOS Intel/Apple Silicon DMG/ZIP jobs).
 
 ## v2.0.0 Linux CI recovery
 
@@ -365,3 +346,24 @@ Not yet performed: Windows and Linux ARM64 install/upgrade on real hardware, and
 ## Phase testing policy
 
 Every later phase adds tests before refactoring its high-risk behavior. Public TMDB/provider sites are manual smoke dependencies, not deterministic automated-test dependencies. Fixtures and temporary databases must cover failure paths locally.
+
+### Source-transfer resilience after Mac preparation runs
+
+The corrected run [40279260303](https://github.com/Noobiez16/KokoMovie/actions/runs/40279260303)
+passed quality and Linux Electron checks, then both Mac runners timed out connecting directly
+to ffmpeg.org. Other jobs were canceled after those failures. This was a source-fetch failure,
+not a native compiler or application regression. The downloader now retries transient failures
+at most three times under a per-attempt deadline; permanent 4xx responses fail immediately.
+Two deterministic regressions exercise timeout/503 recovery, permanent 404 and budget exhaustion.
+The quality job acquires and hashes the source once, transfers it through GitHub artifacts and
+Mac jobs verify the hash again. Verified native FFmpeg is cached before later app checks.
+Mac staging now validates architecture, signatures, media execution, startup and fuses before
+DMG/ZIP compression. Normal compression removes maximum-mode extra ZIP passes; final artifact
+assembly still verifies actual file hashes. All of these changes require a clean hosted rerun.
+
+Local resilience verification passes **723 tests across 98 files**, strict TypeScript,
+zero-warning lint, workflow actionlint and the packaging schema checks. A real Linux source
+fetch recovered after two transient failures, succeeded on its third attempt and produced the
+pinned archive; a subsequent cached acquisition revalidates the same SHA-256. App code and
+renderer behavior are unchanged by this CI correction; the earlier full 20-test Electron run
+remains valid. Hosted validation is still required for staged Mac signature/startup checks.

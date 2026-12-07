@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from './store/auth'
 import { useSettingsStore } from './store/settings'
 import { LOCAL_PROFILE, LOCAL_PROFILE_ID } from './api/user'
@@ -37,6 +37,27 @@ function shouldSkipIntroImmediately(): boolean {
   return isJsdom || isWebdriver || prefersReducedMotion || isDirectPlayerRoute()
 }
 
+function HydratedAppShell({ hideFallback }: { hideFallback: boolean }) {
+  const tmdbKeyHydrated = useSettingsStore((s) => s.tmdbKeyHydrated)
+  if (!tmdbKeyHydrated) {
+    return hideFallback ? null : <div role="status" aria-busy="true" className="min-h-screen w-full bg-km-bg" />
+  }
+  return <AppShellLayout />
+}
+
+function RedirectToBrowse() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    if (window.location.hash) {
+      const currentHashPath = window.location.hash.replace(/^#/, '').split(/[?#]/)[0] || '/'
+      if (currentHashPath !== location.pathname) return
+    }
+    navigate('/browse', { replace: true })
+  }, [location.pathname, navigate])
+  return null
+}
+
 export function App() {
   const setAccount = useAuthStore((s) => s.setAccount)
   const setActiveProfile = useAuthStore((s) => s.setActiveProfile)
@@ -48,7 +69,12 @@ export function App() {
   const [introDone, setIntroDone] = useState(shouldSkipIntroImmediately)
 
   useEffect(() => {
-    if (!introDone && location.pathname !== initialPathRef.current) {
+    if (introDone) return
+    if (initialPathRef.current === '/' && location.pathname === '/browse') {
+      initialPathRef.current = '/browse'
+      return
+    }
+    if (location.pathname !== initialPathRef.current) {
       setIntroReadyToExit(true)
       setIntroDone(true)
     }
@@ -108,35 +134,31 @@ export function App() {
       <div className="km-cosmic-background" aria-hidden="true" />
       <UpdateNotification />
       <HelpCenter />
-      {!tmdbKeyHydrated ? (
-        showIntroOverlay ? null : <div role="status" aria-busy="true" className="min-h-screen w-full bg-km-bg" />
-      ) : (
-        <Suspense fallback={null}>
-          <Routes>
-            <Route element={<AppShellLayout />}>
-              <Route path="/browse" element={<BrowsePage />} />
-              <Route path="/movies" element={<MoviesPage />} />
-              <Route path="/series" element={<SeriesPage />} />
-              <Route path="/search" element={<SearchPage />} />
-              <Route path="/content/:id" element={<ContentDetailPage />} />
-              <Route path="/downloads" element={<DownloadsPage />} />
-              <Route path="/history" element={<HistoryPage />} />
-              <Route path="/continue-watching" element={<ContinueWatchingPage />} />
-              <Route path="/providers" element={<ProvidersPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-            </Route>
-            <Route path="/player/:contentId" element={<PlayerPage />} />
-            <Route path="/player/:contentId/:episodeId" element={<PlayerPage />} />
-            {/* Legacy redirects → straight into the app */}
-            <Route path="/home" element={<Navigate to="/browse" replace />} />
-            <Route path="/login" element={<Navigate to="/browse" replace />} />
-            <Route path="/register" element={<Navigate to="/browse" replace />} />
-            <Route path="/profiles" element={<Navigate to="/browse" replace />} />
-            <Route path="/" element={<Navigate to="/browse" replace />} />
-            <Route path="*" element={<Navigate to="/browse" replace />} />
-          </Routes>
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <Routes>
+          <Route element={<HydratedAppShell hideFallback={showIntroOverlay} />}>
+            <Route path="/browse" element={<BrowsePage />} />
+            <Route path="/movies" element={<MoviesPage />} />
+            <Route path="/series" element={<SeriesPage />} />
+            <Route path="/search" element={<SearchPage />} />
+            <Route path="/content/:id" element={<ContentDetailPage />} />
+            <Route path="/downloads" element={<DownloadsPage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/continue-watching" element={<ContinueWatchingPage />} />
+            <Route path="/providers" element={<ProvidersPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="/player/:contentId" element={<PlayerPage />} />
+          <Route path="/player/:contentId/:episodeId" element={<PlayerPage />} />
+          {/* Legacy redirects → straight into the app */}
+          <Route path="/home" element={<RedirectToBrowse />} />
+          <Route path="/login" element={<RedirectToBrowse />} />
+          <Route path="/register" element={<RedirectToBrowse />} />
+          <Route path="/profiles" element={<RedirectToBrowse />} />
+          <Route path="/" element={<RedirectToBrowse />} />
+          <Route path="*" element={<RedirectToBrowse />} />
+        </Routes>
+      </Suspense>
       {showIntroOverlay && (
         <AppLoadingScreen exiting={isIntroExiting} onComplete={handleIntroComplete} />
       )}

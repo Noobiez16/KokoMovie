@@ -15,6 +15,7 @@
   --km-catalog-gutter: clamp(24px, 3.125vw, 56px);
   --km-hero-top-shade: linear-gradient(180deg, rgb(var(--km-bg-rgb) / .92), rgb(var(--km-bg-rgb) / .78) var(--km-header-height), transparent 168px);
 }
+
 @layer components {
   .km-shell { position: relative; height: 100vh; overflow: hidden; color: var(--km-text); }
   .km-cosmic-background {
@@ -180,6 +181,7 @@
   .km-topbar { padding-inline: 16px; }
 }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .km-route-content, .km-grid-tile { animation: none !important; }
   .km-menu-panel, .km-grid-tile, .km-grid-tile-icon, .km-primary-link, .km-icon-button, .km-brand, .km-brand-static, .km-brand-hover-video, .km-hero-ambient { transition: none !important; }
@@ -190,8 +192,14 @@
   .km-hero-copy button:active, .km-card-open:active { transform: none !important; }
   .km-icon-button:active { scale: 1 !important; }
   /* Keep row arrows' structural translateY while suppressing Tailwind hover scale. */
-  .km-content-row button { --tw-scale-x: 1 !important; --tw-scale-y: 1 !important; }
-  .km-content-row button > svg { --tw-translate-x: 0px !important; }
+  .km-content-row button {
+    --tw-scale-x: 1 !important;
+    --tw-scale-y: 1 !important;
+  }
+
+  .km-content-row button>svg {
+    --tw-translate-x: 0px !important;
+  }
 }
 
 /* Cinematic catalog. Components share the shell gutter and motion tokens. */
@@ -224,7 +232,8 @@
       linear-gradient(0deg, rgb(var(--km-bg-rgb) / .82), transparent 50%);
   }
   /* Feather the rendered picture's edge, including when contain leaves blank space. */
-  img.km-hero-artwork, img.km-detail-artwork {
+  img.km-hero-artwork,
+  img.km-detail-artwork {
     -webkit-mask-image: linear-gradient(to right, transparent, #000 18%);
     mask-image: linear-gradient(to right, transparent, #000 18%);
     -webkit-mask-size: var(--km-artwork-width, 100%) 100%;
@@ -330,16 +339,35 @@
   .km-content-card--landscape.km-content-card--lg { width: 340px; }
   .km-content-card--landscape .km-card-artwork { aspect-ratio: 16 / 9; }
 }
+
 @layer components {
-@media (max-width: 640px) {
-  .km-hero-copy { padding-bottom: 28px; }
-  .km-hero-copy > p { max-width: 90%; font-size: 14px; }
+  @media (max-width: 640px) {
+    .km-hero-copy {
+      padding-bottom: 28px;
+    }
+
+    .km-hero-copy>p {
+      max-width: 90%;
+      font-size: 14px;
+    }
+  }
 }
-}
+
 @media (prefers-reduced-motion: reduce) {
-  .km-shell *, .km-shell *::before, .km-shell *::after { animation: none !important; transition-duration: 0s !important; }
-  .km-content-card:hover, .km-content-card:focus-within { transform: none !important; }
+
+  .km-shell *,
+  .km-shell *::before,
+  .km-shell *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+
+  .km-content-card:hover,
+  .km-content-card:focus-within {
+    transform: none !important;
+  }
 }
+
 /* Selected content and real, on-demand season episodes. */
 @layer components {
   .km-detail-hero { position: relative; height: auto; min-height: max(540px, min(64dvh, 56.25vw)); isolation: isolate; }

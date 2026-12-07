@@ -25,12 +25,14 @@ Pick your operating system to download the latest installer from the **[Releases
 [![Download for Linux (.deb)](https://img.shields.io/badge/Linux-Download%20.deb-8B5CF6?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/Noobiez16/KokoMovie/releases/latest)
 &nbsp;
 [![Download for Linux (AppImage)](https://img.shields.io/badge/Linux-Download%20.AppImage-A78BFA?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/Noobiez16/KokoMovie/releases/latest)
+&nbsp;
+[![Download for macOS](https://img.shields.io/badge/macOS-Download%20.dmg-A78BFA?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Noobiez16/KokoMovie/releases/latest)
 
-Choose **x64** for most PCs and laptops, or **ARM64** for ARM-based Linux devices.
+Choose **x64** for most Windows/Linux PCs and Intel Macs (`mac-x64`), or **ARM64** for ARM Linux devices and Apple Silicon Macs (`mac-arm64`).
 
 </div>
 
-> **Using a Mac?** A ready-to-install macOS `.dmg` is not published yet — you can build it from source using the steps inside [For Developers](#for-developers) below.
+> **Using a Mac (macOS 12+)?** Download the `mac-x64` (Intel) or `mac-arm64` (Apple Silicon) `.dmg`, open it, and drag KokoMovie into Applications. Because Mac builds are community-signed without Apple notarization yet, macOS Gatekeeper may ask you to allow the app the first time you open it ([Apple's guide](https://support.apple.com/102445)). Mac updates are installed manually by downloading a newer release; your local library stays preserved.
 
 ---
 
@@ -41,7 +43,8 @@ Choose **x64** for most PCs and laptops, or **ARM64** for ARM-based Linux device
 - **Rich Movie & TV Catalog** — Posters, ratings, trailers, episode guides, cast portraits, and recommendations powered by your free TMDB key
 - **Instant Header Search** — Start typing anywhere in the top bar to see matching posters and jump straight to any title
 - **Smooth Built-in Player** — Automatic best-quality selection (up to 4K when available), manual source switching, subtitles, Picture-in-Picture, and keyboard shortcuts
-- **Private Local Library** — Continue Watching, Watchlist, and playback history stay saved directly on your computer
+- **Private Local Library** — Continue Watching, Watchlist, Likes, and playback history stay saved directly on your computer
+- **Picked for You** — Tap **Like** on movies and shows you enjoy to get personal suggestions on your Home screen — computed purely on your device
 - **Watch Offline** — Download compatible titles as portable MP4 files you can keep and play without internet
 - **English, Español, Français** — Switch languages anytime in Settings without restarting the app
 - **Automatic Updates** — New versions download quietly in the background so you stay up to date
@@ -202,8 +205,10 @@ cd client && npm run dist:linux:arm64
 # Windows (.exe) -> client/release/windows/ (run on Windows)
 cd client && npm run dist:win
 
-# macOS (.dmg) -> client/release/mac/ (run on a Mac; needs Apple signing for notarization)
+# macOS (.dmg / .zip) -> client/release/mac/ (run on a Mac; ad-hoc signed without Apple notarization)
 cd client && npm run dist:mac
+cd client && npm run dist:mac:x64
+cd client && npm run dist:mac:arm64
 ```
 
 ### Releasing (auto-update pipeline)

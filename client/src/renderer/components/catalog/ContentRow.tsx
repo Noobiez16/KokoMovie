@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 interface Props {
   title: string
+  description?: string
   items: ContentSummary[]
   size?: 'sm' | 'md' | 'lg'
   variant?: 'poster' | 'landscape'
@@ -17,7 +18,7 @@ interface Props {
 const arrowClass =
   'km-icon-button km-row-arrow absolute top-[42%] -mt-5 z-20 w-10 h-10 rounded-full bg-km-surface/[0.92] backdrop-blur-md shadow-lg hover:bg-km-accent/25 disabled:invisible'
 
-export function ContentRow({ title, items, size = 'md', variant = 'poster', accent, onViewAll, onRemove }: Props) {
+export function ContentRow({ title, description, items, size = 'md', variant = 'poster', accent, onViewAll, onRemove }: Props) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement>(null)
   const targetScrollRef = useRef<number | null>(null)
@@ -109,7 +110,10 @@ export function ContentRow({ title, items, size = 'md', variant = 'poster', acce
   return (
     <section className="catalog-row km-content-row mb-10" data-accent={accent}>
       <div className="km-row-header flex items-center justify-between gap-3 mb-3 km-catalog-gutter">
-        <h2 className="font-semibold text-xl tracking-tight">{title}</h2>
+        <div>
+          <h2 className="font-semibold text-xl tracking-tight">{title}</h2>
+          {description && <p className="mt-1 text-sm text-purple-200/60">{description}</p>}
+        </div>
         {onViewAll && (
           <button
             type="button"

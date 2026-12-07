@@ -1,10 +1,9 @@
 # Changelog
 
-All notable changes to KokoMovie PC are documented here.  
-Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).  
+All notable changes to KokoMovie PC are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
----
 ## [2.2.0] — 2026-11-26
 
 ### Added
@@ -42,20 +41,45 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Verification
 - **Round 11–15 Baselines**: `npm test` passed `98/98` files in Rounds 11–14 (`726`–`731` tests) and `99/99` files (`742/742` tests in `33.42s`) in Round 15 (`npm run build` `191` modules in `2.74s`, `npm run check:licenses` `225` GPL-3.0-or-later packages + `3` LGPL FFmpeg targets, `typecheck`, `lint`, `git diff --check`, and `19/19` Electron E2E tests in `1.3m` all passed).
 - **Round 16 Verification (4.90s Echo Intro, 2s Loader, Audit Hardening, Docs & Release Prep)**: Complete 9/9 release verification passed after final lockfile, Zod v4, and documentation changes: `npm test` passed `99/99` test files and `743/743` deterministic tests (`0` failed, `0` skipped in `30.14s`, including `AppLoadingScreen.test.tsx` `6/6`), `npm run typecheck`, `npm run lint` (`0` errors/warnings), `npm run build` (`vite build` `189` modules transformed in `2.45s` including `dist/assets/intro-BQ2UKIcQ.webm` `2,769.74 kB`, `dist/assets/koko-logo-hover-Cl_N-mvy.webm` `803.76 kB`, and `dist/assets/koko-logo-mark-BcSfup2h.png` `194.20 kB` + `tsc -p tsconfig.main.json`), `npm run check:licenses` (`228` production packages compatible with `GPL-3.0-or-later`; `3` vendored FFmpeg target(s) verified LGPL), `npm run audit:production` (`Production audit passed with no high or critical findings.`), `git diff --check`, and `npm run test:e2e --workspace=client` (`19/19` E2E specs passed in `1.5m`: `dev-player-loading.spec.ts` `1/1`, `electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `2/2`, `platform-ui.spec.ts` `8/8`, `portable-download.spec.ts` `1/1`) all exited `0` with all 5 live `1440×900` PNGs verified, `2.2.0` versions unchanged, and `logo.png` SHA-256 preserved (see [v2.2.0 regression checks](testing.md#v220-navigation-and-playback)).
+- **Post-Merge v2.1.0 + v2.2.0 Verification**: Complete post-merge release verification passed across all gates: `node scripts/verify-release-version.mjs` (`Verified release v2.2.0`), `git diff --check`, `npm run typecheck` (renderer, E2E, and main), `npm run lint` (`0` errors/warnings), `npm test` (`107/107` test files, `804/804` tests passed, `0` failed, `0` skipped in `30.06s`), `npm run audit:production` (`Production audit passed with no high or critical findings.`), `npm run check:licenses` (`228` production packages compatible with `GPL-3.0-or-later`; `3` vendored FFmpeg target(s) verified LGPL), `npm run build` (`194` Vite modules transformed in `2.67s` + `tsc -p tsconfig.main.json`), `npm run verify:fuses --workspace=client` (`Electron production fuses verified on the installed runtime.`), and `npm run test:e2e --workspace=client` (`22/22` Electron E2E specs passed in `2.2m`: `dev-player-loading.spec.ts` `1/1`, `electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `3/3` at `720p`/`1080p`/`2160p`, `platform-ui.spec.ts` `9/9`, `portable-download.spec.ts` `1/1`, and `provider-switching.spec.ts` `1/1`), with `logo.png` SHA-256 `EE5C1EF3359A6E459C92090623487664B2444F1B37AD4A75EA04D48A68608650` preserved (see [v2.2.0 regression checks](testing.md#v220-navigation-and-playback)).
 
 ---
-## [2.1.0] — 2026-10-07
+## [2.1.0] — 2026-10-26
 
-### Changed
+### Added & Changed
+- Added native macOS Intel (x64) and Apple Silicon (arm64) DMG and ZIP builds. macOS
+  bundles a checksum-pinned, native LGPL FFmpeg build from official 8.1.2 source.
+- Added shared checksum-verified source transfer, bounded download retries and staged Mac verification before archiving.
+- Added Mac runner, architecture, native-module, code-signature, FFmpeg execution and
+  Electron security checks. Release assembly validates every platform before publication,
+  combines Mac metadata without architecture collisions and hashes all downloadable assets.
+- macOS builds are ad-hoc signed and use manual updates. They are not Apple-notarized;
+  Gatekeeper approval may be required. Windows and Linux update delivery is unchanged.
+- App, lockfiles, changelog and release tag use v2.1.0 consistently. The default local packager now dispatches to the same configuration as the native release job.
+- Added a persistent Like toggle and Home suggestions ranked from local likes, meaningful
+  watch history and My List, with bounded related-title lookups and maturity filtering.
+- Added likes to manual library portability, retaining imports of older exports.
+- Strengthened CAM/TS release evidence and added visible CAM/unverified-source notices.
+  Pixel dimensions remain separate from release quality; unknown sources are not certified.
+- Coalesced identical stream validation within each search while preserving quality priority,
+  fresh-search validation and credential isolation.
+- Updated Zod validation schemas and ip-address to clear current production advisories.
+- Genre navigation uses rounded buttons matching the primary navigation.
+- Provider switches reuse collected streams immediately, support cancellation and ignore stale
+  replies. Failed extraction restores usable outgoing playback; retries obtain fresh media
+  and preserve position. Explicit provider/audio choices end in recoverable errors when stalled.
+- Bound first-frame loading by actual progress and a firm cap; stop repeated HLS loader resets,
+  throttle media recovery and provide a Play action when autoplay is blocked.
+- Expose genuine 4K / 1080p / 720p availability, prefer the highest-bitrate matching rendition,
+  probe the highest compatible master variant and prefer 4K for compatible HLS downloads.
+  Explicit HEVC/Dolby Vision variants follow the existing unsupported-codec policy.
 - **Source Discovery Priority**: Automatic discovery prioritizes validated non-CAM sources by available resolution: 2160p/4K, 1440p, 1080p, then 720p. It waits for pending sources below the top tier, resolves a validated non-CAM 4K candidate immediately in progressive mode, and retains the 40-second deadline and explicit CAM/TS fallback warning.
-- **Upstream HLS Probe Fixes**: HLS resolution probes now read the validated public upstream manifest rather than a rejected localhost proxy URL. Dimensionless media remains Unknown until measurable; failed probes no longer receive guessed 720p/1080p labels. Corrected main-process cinematic/540p tier thresholds.
-- **Bounded Probes & Cancellation**: Media probes have bounded response size and elapsed time, propagate discovery cancellation, preserve redirected manifest paths and scope credentials to the correct origin. Terminal discovery snapshots ignore late results. Fresh searches re-extract sources; current playback/manual quality and HLS AUTO remain intact.
-- **Native E2E Type Checking**: Native E2E sources now participate in `npm run typecheck` through the editor-discoverable `client/e2e/tsconfig.json`, using shared preload declarations and explicit video element types. Corrected the sixteen fullscreen diagnostics and the remaining native test typing errors without suppressions.
-- **Linux CI Recovery**: Linux CI uses the OS temporary-directory API (`node:os.tmpdir()`) for torrent fixtures and runs native fullscreen tests with a ready Openbox window manager inside Xvfb; fullscreen geometry checks remain enabled.
-- **CI Test Synchronization & FFmpeg Provisioning**: Native inline-search verification awaits Home navigation and the rendered header's exact separator style, avoiding a detached-element read during route replacement. Electron release tests provision the pinned LGPL FFmpeg build in their own CI job, media fixtures create their temporary parent independently, and the CAM-cancellation regression awaits the rendered consumed navigation state.
+- **Upstream HLS Probe & Bounded Cancellation**: HLS resolution probes read validated public upstream manifests, leave dimensionless media as Unknown, preserve redirected manifest paths and scope credentials cleanly.
+- **Native E2E Type Checking & Linux CI Recovery**: Native E2E sources participate in `npm run typecheck` through `client/e2e/tsconfig.json`, torrent fixtures use `node:os.tmpdir()`, and Linux CI runs native fullscreen checks under Openbox/Xvfb.
 
 ### Verification
-- Source priority, native E2E typing, and Linux CI recovery: 662 deterministic tests and 17 real Electron tests (40.3s) passed alongside renderer/main/E2E TypeScript targets, full lint (0 errors/0 warnings), production build, and 227 production package / three FFmpeg licence checks. CI recovery run 37697214096 passed Linux quality/security, native Electron, and Windows NSIS / Linux x64 & ARM64 packaging; local Windows x64 verification package (`client/.codex/package-windows-source-priority/win-unpacked`) passed resource/native module, FFmpeg, production CSP, and executable-fuse checks with version 2.0.0, logo, and base palette preserved.
+- Source priority, native E2E typing, and Linux CI recovery: 662 deterministic tests and 17 real Electron tests (40.3s) passed alongside renderer/main/E2E TypeScript targets, full lint, production build, and 227 production package / three FFmpeg licence checks.
+- v2.1.0 macOS/cross-platform assembly run 40280426316 passed hosted quality (723 unit tests), 20 Linux Electron tests, Windows/Linux x64 & ARM64, and macOS Intel/Apple Silicon DMG/ZIP jobs.
 
 ---
 ## [2.0.0] — 2026-10-07

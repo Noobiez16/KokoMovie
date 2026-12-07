@@ -166,6 +166,7 @@ export function SettingsPage() {
   const [autoUpdateHydrated, setAutoUpdateHydrated] = useState(false)
   const [savingAutoUpdate, setSavingAutoUpdate] = useState(false)
   const [selectingFolder, setSelectingFolder] = useState(false)
+  const [manualUpdates, setManualUpdates] = useState(false)
   const [updateCheck, setUpdateCheck] = useState<{ status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'error' | 'dev'; version?: string; message?: string }>({ status: 'idle' })
 
   // Layout Tab selection
@@ -212,6 +213,9 @@ export function SettingsPage() {
       })
       window.electronAPI.getTmdbCacheStats?.().then((stats) => {
         if (active) setCacheStats(stats)
+      }).catch(() => {})
+      window.electronAPI.getUpdateMode?.().then((mode) => {
+        if (active) setManualUpdates(mode === 'manual')
       }).catch(() => {})
     }
     return () => {
@@ -265,6 +269,7 @@ export function SettingsPage() {
       if (res.status === 'available') setUpdateCheck({ status: 'available', version: res.version })
       else if (res.status === 'not-available') setUpdateCheck({ status: 'up-to-date', version: res.version })
       else if (res.status === 'dev') setUpdateCheck({ status: 'dev', version: res.version })
+      else if (res.status === 'manual') { setManualUpdates(true); setUpdateCheck({ status: 'idle' }) }
       else setUpdateCheck({ status: 'error', message: res.message })
     } catch (e) {
       setUpdateCheck({ status: 'error', message: e instanceof Error ? e.message : 'Check failed' })
@@ -406,7 +411,7 @@ export function SettingsPage() {
 
   async function handleApplyImport(mode: 'merge' | 'replace') {
     if (!importSelection?.token) return
-    if (mode === 'replace' && !window.confirm('Replace the current watchlist and playback history with this import? A SQLite backup will be created first.')) return
+    if (mode === 'replace' && !window.confirm(t('settings.replaceLibraryConfirmation'))) return
     setPortabilityBusy(true)
     try {
       await libraryPortabilityApi.applyImport(importSelection.token, mode)
@@ -492,6 +497,7 @@ export function SettingsPage() {
               <p className="text-white/80 text-xs font-semibold">{t('settings.importPreview')}</p>
               <p className="text-[var(--km-text-muted)] text-xs mt-1">
                 {t('settings.importCounts', { watchlist: importSelection.preview.watchlist, history: importSelection.preview.positions, artwork: importSelection.preview.artwork })}
+                {' · '}{t('settings.importLikes', { count: importSelection.preview.likes ?? 0 })}
               </p>
               <p className="text-[var(--km-text-muted)] text-[11px] mt-1">
                 {t('settings.importConflicts', { count: importSelection.preview.watchlistConflicts + importSelection.preview.positionConflicts })}
@@ -707,43 +713,51 @@ export function SettingsPage() {
                   )}
                   title={t('settings.applicationUpdates')}
                 >
-                  <SettingRow
-                    controlId="setting-auto-updates"
-                    label={t('settings.automaticUpdates')}
-                  >
-                    <ToggleSwitch id="setting-auto-updates" checked={autoUpdateEnabled} onChange={onToggleAutoUpdate} disabled={!autoUpdateHydrated || savingAutoUpdate} />
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('settings.checkForUpdates')}
-                  >
-                    <div className="flex flex-col items-end gap-1.5">
-                      <button
-                        onClick={handleCheckForUpdates}
-                        disabled={updateCheck.status === 'checking'}
-                        className="km-button-secondary px-3.5 py-1.5 text-sm disabled:opacity-60"
+                  {manualUpdates ? (
+                    <SettingRow label={t('settings.manualUpdates')} description={t('settings.manualUpdatesDescription')}>
+                      <a href="https://github.com/Noobiez16/KokoMovie/releases/latest" target="_blank" rel="noreferrer" className="km-button-secondary px-3.5 py-1.5 text-sm">{t('settings.openDownloads')}</a>
+                    </SettingRow>
+                  ) : (
+                    <>
+                      <SettingRow
+                        controlId="setting-auto-updates"
+                        label={t('settings.automaticUpdates')}
                       >
-                        {updateCheck.status === 'checking' && (
-                          <span className="w-3.5 h-3.5 border-2 border-violet-200/30 border-t-teal-300 rounded-full animate-spin motion-reduce:animate-none" />
-                        )}
-                        {updateCheck.status === 'checking' ? t('settings.checkingUpdates') : t('settings.checkNow')}
-                      </button>
-                      <div aria-live="polite">
-                      {updateCheck.status === 'up-to-date' && (
-                        <span className="text-[11px] text-emerald-300/80">{t('settings.latestVersion', { version: updateCheck.version ? `v${updateCheck.version}` : '' })}</span>
-                      )}
-                      {updateCheck.status === 'available' && (
-                        <span className="text-[11px] text-violet-300">{t('settings.updateFound', { version: updateCheck.version ? `v${updateCheck.version}` : '' })}</span>
-                      )}
-                      {updateCheck.status === 'dev' && (
-                        <span className="text-xs text-[var(--km-text-muted)]">{t('settings.installedAppOnly')}</span>
-                      )}
-                      </div>
-                      {updateCheck.status === 'error' && (
-                        <span className="text-[11px] text-red-300/80">{updateCheck.message || t('settings.checkFailed')}</span>
-                      )}
-                    </div>
-                  </SettingRow>
+                        <ToggleSwitch id="setting-auto-updates" checked={autoUpdateEnabled} onChange={onToggleAutoUpdate} disabled={!autoUpdateHydrated || savingAutoUpdate} />
+                      </SettingRow>
+
+                      <SettingRow
+                        label={t('settings.checkForUpdates')}
+                      >
+                        <div className="flex flex-col items-end gap-1.5">
+                          <button
+                            onClick={handleCheckForUpdates}
+                            disabled={updateCheck.status === 'checking'}
+                            className="km-button-secondary px-3.5 py-1.5 text-sm disabled:opacity-60"
+                          >
+                            {updateCheck.status === 'checking' && (
+                              <span className="w-3.5 h-3.5 border-2 border-violet-200/30 border-t-teal-300 rounded-full animate-spin motion-reduce:animate-none" />
+                            )}
+                            {updateCheck.status === 'checking' ? t('settings.checkingUpdates') : t('settings.checkNow')}
+                          </button>
+                          <div aria-live="polite">
+                          {updateCheck.status === 'up-to-date' && (
+                            <span className="text-[11px] text-emerald-300/80">{t('settings.latestVersion', { version: updateCheck.version ? `v${updateCheck.version}` : '' })}</span>
+                          )}
+                          {updateCheck.status === 'available' && (
+                            <span className="text-[11px] text-violet-300">{t('settings.updateFound', { version: updateCheck.version ? `v${updateCheck.version}` : '' })}</span>
+                          )}
+                          {updateCheck.status === 'dev' && (
+                            <span className="text-xs text-[var(--km-text-muted)]">{t('settings.installedAppOnly')}</span>
+                          )}
+                          </div>
+                          {updateCheck.status === 'error' && (
+                            <span className="text-[11px] text-red-300/80">{updateCheck.message || t('settings.checkFailed')}</span>
+                          )}
+                        </div>
+                      </SettingRow>
+                    </>
+                  )}
                 </SectionCard>
                 {privacyCard}
               </div>

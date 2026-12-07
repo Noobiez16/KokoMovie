@@ -13,7 +13,7 @@ export function GenreNavigation({ type }: { type: 'movie' | 'series' }) {
   const genre = trending ? null : params.get('genre')
   const { trackRef, markerRef } = useSlidingNavIndicator(type, trending ? 'trending' : genre ?? 'featured')
   const { data } = useQuery({ queryKey: ['catalog-genres', 'local', i18n?.language], queryFn: () => catalogApi.getGenres('local'), staleTime: 300000 })
-  const link = (label: string, to: string, active: boolean) => <Link key={to} to={to} className="km-genre-link" aria-current={active ? 'page' : undefined}>{label}</Link>
+  const link = (label: string, to: string, active: boolean) => <Link key={to} to={to} className="km-primary-link km-genre-link" aria-current={active ? 'page' : undefined}>{label}</Link>
   return <nav ref={trackRef} aria-label={t('catalog.genreNavigation')} className="km-genre-navigation km-catalog-gutter">
     <span ref={markerRef} hidden aria-hidden="true" className="km-navigation-indicator" />
     {link(t('catalog.featured'), base, !genre && !trending)}

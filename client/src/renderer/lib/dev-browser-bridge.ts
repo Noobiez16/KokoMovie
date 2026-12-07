@@ -144,6 +144,7 @@ export function createDevBrowserElectronApi(): ElectronAPI & { __isBrowserDevShi
     onUpdateDownloaded: noopUnsub,
     installUpdate: () => invokeDevIpc('app:install-update'),
     getAutoUpdateEnabled: () => invokeDevIpc('app:get-auto-update'),
+    getUpdateMode: () => invokeDevIpc<'manual' | 'automatic' | 'development'>('app:update-mode').catch(() => 'development' as const),
     setAutoUpdateEnabled: (enabled) => invokeDevIpc('app:set-auto-update', enabled),
     checkForUpdates: () => invokeDevIpc('app:check-for-updates'),
     setDiscordActivity: (activity) => invokeDevIpc('discord:set-activity', activity),
@@ -154,6 +155,10 @@ export function createDevBrowserElectronApi(): ElectronAPI & { __isBrowserDevShi
       withStorageFallback<DevWatchlistRow[]>('library:watchlist:list', [], () =>
         readJson<DevWatchlistRow[]>(WATCHLIST_STORAGE_KEY, []),
       ),
+    likesList: () =>
+      withStorageFallback<Array<{ content_id: string; content_type: string; updated_at: string }>>('library:likes:list', [], () => []),
+    likeSet: (input) =>
+      withStorageFallback<{ ok: boolean }>('library:likes:set', [input], () => ({ ok: true })),
     watchlistAdd: (contentId, contentType) =>
       withStorageFallback<{ ok: boolean }>('library:watchlist:add', [contentId, contentType], () => {
         const rows = readJson<DevWatchlistRow[]>(WATCHLIST_STORAGE_KEY, []).filter(
@@ -245,6 +250,7 @@ export function createDevBrowserElectronApi(): ElectronAPI & { __isBrowserDevShi
     registerStreamHeaders: (streamUrl, headers) =>
       invokeDevIpc('providers:registerStreamHeaders', streamUrl, headers),
     getProxyPort: () => invokeDevIpc('providers:getProxyPort'),
+    cancelProviderRequest: () => invokeDevIpc('providers:cancel-request'),
     getProxyInfo: () => invokeDevIpc('providers:getProxyInfo'),
 
     torrentGetStreams: (req) => invokeDevIpc('torrent:get-streams', req),
