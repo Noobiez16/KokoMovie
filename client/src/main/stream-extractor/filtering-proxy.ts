@@ -1,13 +1,13 @@
-import { lookup } from 'node:dns/promises'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { validateExtractorRequestTarget } from './egress-policy.js'
 import { validateResolvedAddresses } from '../providers/network-policy.js'
+import { resolvePublicAddresses } from '../providers/resilient-dns.js'
 
 type Resolver = (hostname: string) => Promise<readonly { address: string; family: number }[]>
 
-const defaultResolver: Resolver = (hostname) => lookup(hostname, { all: true, verbatim: true })
+const defaultResolver: Resolver = (hostname) => resolvePublicAddresses(hostname)
 
 export async function resolvePinnedAddress(hostname: string, resolver: Resolver = defaultResolver): Promise<string> {
   const normalized = hostname.replace(/^\[|\]$/g, '')

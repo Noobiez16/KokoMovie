@@ -4,6 +4,31 @@ All notable changes to KokoMovie PC are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] — 2026-12-27
+
+### Added
+- **Shared Resilient DNS Helper (`client/src/main/providers/resilient-dns.ts`)**: Consolidated `resilientLookup` and `resolvePublicAddresses` into one shared module (`dns.lookup` first to respect `/etc/hosts` and VPNs, falling back to `1.1.1.1` / `8.8.8.8` / `9.9.9.9` with `timeout: 2000, tries: 1` on non-policy failures, never falling back when system DNS returns a private/reserved IP, and tracking `sawUnsafeAddress` so empty public DNS answers preserve the original error instead of emitting a misleading `EACCES`).
+
+### Fixed
+- **Playback & Download Failures on ISP-DNS-Filtered CDNs (e.g. `*.vix-content.net`)**: In `client/src/main/providers/http-agents.ts`, attaching `guardedLookup` directly to `new http.Agent` / `new https.Agent` overrode per-request `opts.lookup = resilientLookup` in Node.js (causing every VixSrc video/audio segment and download on ISP-filtered networks to fail with `getaddrinfo ENOTFOUND` → `502` → *"Finding another working source…"* → *"Stream error"*). Both keep-alive agents now bind `resilientLookup` directly while keeping `rejectUnauthorized: true`.
+- **Extractor DNS Consistency**: Wired `stream-extractor/egress-policy.ts`, `stream-extractor/filtering-proxy.ts`, and `stream-extractor/index.ts` (`shouldBlock`) onto `resilient-dns.ts` so ISP-filtered embed/CDN hosts are no longer rejected with `ERR_BLOCKED_BY_CLIENT` or negatively cached for 3 minutes when resolvable via public DNS. Private/reserved IP blocking (`EACCES`) remains enforced on every path.
+- **HLS Child Variant Header Preservation & Error Diagnostics**: Added `buildVariantProbeHeaders` in `client/src/main/ipc/providers.ts` so child variant playlist probes inherit non-credential headers (`Referer`, `Origin`, Chrome `User-Agent`) from the master playlist request while strictly stripping `Authorization`, `Cookie`, and `Proxy-Authorization` across origins (evaluated against the original master URL `url`, not redirected `finalUrl`). `fetchNode` and variant validation failures now include safe error codes/reasons in redacted diagnostics.
+- **Cast Avatar Portrait Framing**: Replaced `object-position: top` / `object-top` with `object-position: 50% 35%` in `client/src/renderer/styles/content-detail.css` and removed the duplicate `object-top` utility class in `client/src/renderer/pages/ContentDetail.tsx` so tight `2:3` TMDB headshots center cleanly inside the `88×88` circular avatar without clipping chins or mouths.
+
+### Changed
+- Aligned root, workspace, lockfile, test metadata, README, and documentation at `2.2.1` (retaining `2.2.0` historical release records).
+- Updated DNS/agent/detail regression coverage in `http-agents.test.ts`, `main-lifecycle-leaks.test.ts`, `source-discovery-ipc.test.ts`, `hbo-series-detail.test.tsx`, `release-artifacts.test.ts`, and `runtime-hardening.test.ts`.
+
+### Audit Notes (External Providers, 2026-12-27)
+- `moviesapi.to` and `vidsrc.pro` currently return `ENOTFOUND` across system DNS, `1.1.1.1`, `8.8.8.8`, and `9.9.9.9`.
+- `vsrc.su`, `vidsrc.rip`, `vidbinge.dev`, `autoembed.to`, `vidsrcme.su`, and `embed.su` fail raw Node TLS verification with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`; `vidsrc.in` and `vidsrc.rip` also returned undersized placeholder payloads (`~1.1–1.4 MB`) rejected by validation.
+- `www.2embed.cc` returned `HTTP 403`, `vidsrc.cc` hit `TIMEOUT`/`ECONNRESET`, and `SuperEmbed` exceeded the preserved `2 MiB` manifest probe cap (`Media probe body too large`).
+- `vixsrc.to`, `vidlink.pro`, and `vidsrc.su` returned `HTTP 200` (with `sc-u16-01`, `sc-u2-01`, and `sc-u3-01.vix-content.net` verified `HTTP 200` through the compiled `httpsAgent` fallback).
+
+### Verification
+- **Post-Edit v2.2.1 Verification**: All release gates exited `0`: `node scripts/verify-release-version.mjs` (`Verified release v2.2.1`), `git diff --check`, `npm run typecheck` (renderer, E2E, and main), `npm run lint` (`0` errors/warnings), `npm test` (`107/107` test files, `808/808` tests passed in `28.08s`), `npm run audit:production` (`Production audit passed with no high or critical findings.`), `npm run check:licenses` (`228` production packages compatible with `GPL-3.0-or-later`; `3` vendored FFmpeg target(s) verified LGPL), `npm run build` (`194` Vite modules transformed in `2.67s` + `tsc -p tsconfig.main.json`), `npm run verify:fuses --workspace=client` (`Electron production fuses verified on the installed runtime.`), and `npm run test:e2e --workspace=client` (`22/22` Electron E2E specs passed in `2.2m`: `dev-player-loading.spec.ts` `1/1`, `electron-boundary.spec.ts` `7/7`, `fullscreen-video.spec.ts` `3/3`, `platform-ui.spec.ts` `9/9`, `portable-download.spec.ts` `1/1`, `provider-switching.spec.ts` `1/1`), with `logo.png` SHA-256 `EE5C1EF3359A6E459C92090623487664B2444F1B37AD4A75EA04D48A68608650` preserved (see [v2.2.1 verification notes](testing.md#v221-playback-dns-resilience-and-cast-framing)).
+
+---
 ## [2.2.0] — 2026-11-26
 
 ### Added

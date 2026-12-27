@@ -6,7 +6,7 @@
 
 **A free desktop app to discover, stream, and save movies and TV shows — all from one place.**
 
-[![Version 2.2.0](https://img.shields.io/badge/version-2.2.0-8B5CF6?style=for-the-badge)](docs/changelog.md)
+[![Version 2.2.1](https://img.shields.io/badge/version-2.2.1-8B5CF6?style=for-the-badge)](docs/changelog.md)
 [![Platforms](https://img.shields.io/badge/Windows%20·%20Linux%20·%20macOS-100B21?style=for-the-badge&labelColor=8B5CF6)](#download)
 [![Auto-Update](https://img.shields.io/badge/updates-automatic-A78BFA?style=for-the-badge)](#automatic-updates)
 
@@ -38,7 +38,7 @@ Choose **x64** for most Windows/Linux PCs and Intel Macs (`mac-x64`), or **ARM64
 
 ## Why KokoMovie?
 
-**KokoMovie 2.2.0** makes browsing, watching, and keeping track of movies and series feel effortless on desktop. Launch into a calm animated palm intro and brief loading screen (which you can click or press `Escape` / `Space` / `Enter` to skip anytime), then explore thousands of titles in a clean, distraction-free player with no accounts to pay for and no cloud tracking.
+**KokoMovie 2.2.1** makes browsing, watching, and keeping track of movies and series feel effortless on desktop. Launch into a calm animated palm intro and brief loading screen (which you can click or press `Escape` / `Space` / `Enter` to skip anytime), then explore thousands of titles in a clean, distraction-free player with no accounts to pay for and no cloud tracking.
 
 - **Rich Movie & TV Catalog** — Posters, ratings, trailers, episode guides, cast portraits, and recommendations powered by your free TMDB key
 - **Instant Header Search** — Start typing anywhere in the top bar to see matching posters and jump straight to any title
@@ -53,30 +53,30 @@ Choose **x64** for most Windows/Linux PCs and Intel Macs (`mac-x64`), or **ARM64
 
 ## Preview
 
-Actual `1440×900` (`en-US`) screenshots of **KokoMovie 2.2.0** running with a live catalog:
+Actual `1440×900` (`en-US`) screenshots of **KokoMovie 2.2.1** running with a live catalog (UI captures originally taken on `2.2.0`):
 
 **Home — clean transparent top bar, featured spotlight, and trending rows**
 
-![KokoMovie 2.2.0 home screen with transparent navbar, circular palm emblem, featured hero banner, and Trending Now row](docs/screenshots/home.png)
+![KokoMovie home screen with transparent navbar, circular palm emblem, featured hero banner, and Trending Now row](docs/screenshots/home.png)
 
 <details>
 <summary><strong>More screenshots</strong> — Catalog, Title Details, Instant Search &amp; Settings</summary>
 
 **Catalog — browse by genre with smooth pill navigation and poster grids**
 
-![KokoMovie 2.2.0 Action catalog gallery with centered genre pills, pagination counter, and poster grid](docs/screenshots/catalog-gallery.png)
+![KokoMovie Action catalog gallery with centered genre pills, pagination counter, and poster grid](docs/screenshots/catalog-gallery.png)
 
 **Title details — backdrop, ratings, cast portraits, and recommendations**
 
-![KokoMovie 2.2.0 title details page with feathered backdrop, ratings, action controls, and circular Cast portrait strip](docs/screenshots/title-details.png)
+![KokoMovie title details page with feathered backdrop, ratings, action controls, and circular Cast portrait strip](docs/screenshots/title-details.png)
 
 **Instant search — live suggestions right from the header**
 
-![KokoMovie 2.2.0 expanded header search showing live suggested titles, posters, ratings, and View results](docs/screenshots/inline-search.png)
+![KokoMovie expanded header search showing live suggested titles, posters, ratings, and View results](docs/screenshots/inline-search.png)
 
 **Settings — language, portable library, playback, updates, and privacy controls**
 
-![KokoMovie 2.2.0 Settings on the Preferences tab showing Languages, Portable Library, Playback, Application Updates, and Privacy](docs/screenshots/settings.png)
+![KokoMovie Settings on the Preferences tab showing Languages, Portable Library, Playback, Application Updates, and Privacy](docs/screenshots/settings.png)
 
 </details>
 
@@ -136,9 +136,10 @@ Current Windows and Linux builds are unsigned open-source installers, so your sy
 
 Architecture, local setup, build commands, verification gates, and release pipeline for contributors and maintainers.
 
-### Overview & v2.2.0 architecture notes
+### Overview & v2.2.1 architecture notes
 
 - **Desktop architecture:** Fully local Electron + React application (`client/src/main/` and `client/src/renderer/`). Watchlists, history, preferences, and TMDB cache live in an on-device SQLite database (`better-sqlite3`). External catalog requests run via validated main-process IPC, and third-party streams are resolved inside a sandboxed extraction `BrowserWindow` (`webSecurity: true`, context isolation, strict CSP).
+- **v2.2.1 reliability fix:** Shared `resilientLookup` / `resolvePublicAddresses` (`client/src/main/providers/resilient-dns.ts`) is now attached directly to the keep-alive `http.Agent`/`https.Agent` instances and extractor DNS/proxy checks so ISP-filtered streaming CDNs fall back to public DNS (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) while still rejecting private/reserved addresses (`EACCES`). Child HLS variant probes now preserve non-credential headers (`Referer`, Chrome `User-Agent`) and circular cast portraits use `object-position: 50% 35%`.
 - **v2.2.0 startup sequence:** Borderless `4.90s` (`4.908s`) 60fps `yuva420p` VP9 + stereo 48 kHz Opus `intro.webm` (3-note legato orchestral flute progression ending in a 3-tap stereo ping-pong echo + hall IR decay), followed by a `2000ms` minimalist progress bar (`AppLoadingScreen.tsx`, `INTRO_POST_LOADING_MS = 2000`, `INTRO_SAFETY_TIMEOUT_MS = 7600`), click/`Escape`/`Space`/`Enter` skip in both phases, and `prefers-reduced-motion: reduce` support.
 - **Tech stack:** Electron 43 (Chromium 150 · Node 24) · React 19 · Vite 8 · TypeScript · SQLite 3 (`better-sqlite3` v13) · TanStack Query v5 · Zustand v5 · Zod v4 · `react-router-dom` v7 · `hls.js` v1.5 · bundled LGPL FFmpeg 8.1.
 - **Project docs:** [Current State](docs/current-state.md) · [Architecture](docs/architecture.md) · [Changelog](docs/changelog.md) · [Security Model](docs/SECURITY-MODEL.md) · [Security Audit](docs/security-audit.md) · [Testing & Verification](docs/testing.md) · [Privacy](docs/PRIVACY.md).
@@ -216,8 +217,8 @@ cd client && npm run dist:mac:arm64
 Releases are built by GitHub Actions (`.github/workflows/electron-release.yml`) whenever a `v*` tag is pushed (or dispatched manually to validate Linux x64/ARM64 builds without publishing). The pipeline runs `lint`, `typecheck`, `npm test`, `npm run audit:production`, LGPL FFmpeg vendoring, `npm run check:licenses`, production build, Electron fuse verification, and Electron E2E tests, then publishes installers, `SHA256SUMS.txt`, `latest.yml` / `latest-linux*.yml`, and `.blockmap` files to the GitHub Release.
 
 ```bash
-git tag v2.2.0
-git push origin v2.2.0
+git tag v2.2.1
+git push origin v2.2.1
 ```
 
 Auto-update checks are configured in `client/src/main/updater.ts` and the `publish:` block of each `client/electron-builder.*.yml`.
@@ -227,7 +228,7 @@ Auto-update checks are configured in `client/src/main/updater.ts` and the `publi
 To notify a user in-app when a feedback issue submitted via **Help → Send Feedback…** ships, close the GitHub issue with a final comment in this format:
 
 ```text
-[DONE] Implemented in v2.2.0 (changelog v2.2.0): Brief user-facing explanation of what changed.
+[DONE] Implemented in v2.2.1 (changelog v2.2.1): Brief user-facing explanation of what changed.
 ```
 
 KokoMovie only polls the public issue comments tied to that installation's anonymous tracking ID and never transmits watch history, library records, or API keys.

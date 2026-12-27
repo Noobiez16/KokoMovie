@@ -291,7 +291,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: top;
+  object-position: 50% 35%;
   display: block;
   border-radius: 9999px;
 }

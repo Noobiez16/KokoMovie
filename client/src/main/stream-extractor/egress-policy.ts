@@ -1,6 +1,5 @@
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
 import { isForbiddenProxyHostname, validateResolvedAddresses } from '../providers/network-policy.js'
+import { resolvePublicAddresses } from '../providers/resilient-dns.js'
 
 const DNS_TIMEOUT_MS = 3_000
 
@@ -16,27 +15,11 @@ export function validateExtractorRequestTarget(rawUrl: string, resolvedAddresses
   return url
 }
 
-async function resolvePublicAddresses(hostname: string): Promise<string[]> {
-  const normalized = hostname.replace(/^\[|\]$/g, '')
-  if (isIP(normalized)) return [normalized]
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      lookup(normalized, { all: true, verbatim: true }).then((answers) => answers.map((answer) => answer.address)),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Provider DNS lookup timed out')), DNS_TIMEOUT_MS)
-      }),
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
-}
-
 export async function isExtractorRequestAllowed(rawUrl: string): Promise<boolean> {
   try {
     const url = validateExtractorRequestTarget(rawUrl, [])
-    const addresses = await resolvePublicAddresses(url.hostname)
-    validateExtractorRequestTarget(rawUrl, addresses)
+    const answers = await resolvePublicAddresses(url.hostname, DNS_TIMEOUT_MS)
+    validateExtractorRequestTarget(rawUrl, answers.map((answer) => answer.address))
     return true
   } catch {
     return false

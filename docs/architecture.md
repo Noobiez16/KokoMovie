@@ -1,7 +1,7 @@
 # KokoMovie PC — Architecture
 
-**Version:** v2.2.0 · Fully local, multi-architecture desktop (Windows, Linux x64/ARM64, macOS Intel/Apple Silicon)
-**Date:** 2026-11-26
+**Version:** v2.2.1 · Fully local, multi-architecture desktop (Windows, Linux x64/ARM64, macOS Intel/Apple Silicon)
+**Date:** 2026-12-27
 **Status:** Current
 
 ---

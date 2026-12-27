@@ -17,7 +17,7 @@ describe('runtime and package hardening', () => {
       version: string
       packages: Record<string, { version: string }>
     }
-    expect(rootPackage.version).toBe('2.2.0')
+    expect(rootPackage.version).toBe('2.2.1')
     expect(clientPackage.version).toBe(rootPackage.version)
     expect(lock.version).toBe(rootPackage.version)
     expect(lock.packages['']?.version).toBe(rootPackage.version)

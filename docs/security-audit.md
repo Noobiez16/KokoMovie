@@ -10,8 +10,8 @@ THIRD-PARTY-NOTICES.md and testing.md for current evidence and residual limits.
 
 # KokoMovie — Security Audit
 
-**Source Version:** 2.2.0 (superseding the historical v1.5.2 baseline from 2026-08-08)
-**Updated:** 2026-12-05
+**Source Version:** 2.2.1 (superseding the historical v1.5.2 baseline from 2026-08-08)
+**Updated:** 2026-12-27
 **Scope:** The Electron desktop client in `client/` — the only shipped component
 **Framework:** OWASP Top 10 (2021) + Electron security checklist
 **Runtime:** Electron 43.4.1 · Chromium 150 · Node.js 24.18.1

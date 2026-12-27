@@ -156,6 +156,7 @@ it('renders cast portrait photos up to 14 members and falls back to monogram ini
   const portrait = screen.getByRole<HTMLImageElement>('img', { name: 'Bella Ramsey' })
   expect(portrait.getAttribute('src')).toBe('https://image.tmdb.org/t/p/w185/bella.jpg')
   expect(portrait.getAttribute('loading')).toBe('lazy')
+  expect(portrait.className).not.toContain('object-top')
   expect(screen.getByText('Ellie').className).toContain('km-cast-role')
 
   const pedroFallback = screen.getByText('PP')

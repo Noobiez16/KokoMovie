@@ -372,6 +372,8 @@ describe('registered source discovery IPC', () => {
     expect(boundary.request.mock.calls[1]?.[0]).toBe('https://other.example.test/vidbinge/cross/variant.m3u8')
     expect(boundary.request.mock.calls[1]?.[1].headers.Cookie).toBeUndefined()
     expect(boundary.request.mock.calls[1]?.[1].headers.Authorization).toBeUndefined()
+    expect(boundary.request.mock.calls[1]?.[1].headers.Referer).toBe('https://vidbinge.dev/')
+    expect(boundary.request.mock.calls[1]?.[1].headers['User-Agent']).toContain('Chrome/')
   })
 
   it('resolves relative variants against the final redirected manifest URL', async () => {

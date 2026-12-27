@@ -1,6 +1,6 @@
 {
   "name": "kokomovie-client",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "KokoMovie desktop streaming client — Windows, macOS, Linux x64 and Linux ARM64",
   "author": {
     "name": "KokoMovie Inc.",

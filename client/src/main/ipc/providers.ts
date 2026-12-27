@@ -27,7 +27,6 @@ import {
 import {
   resolveValidatedRedirect,
   validateProxyTargetUrl,
-  validateResolvedAddresses,
 } from '../providers/network-policy.js'
 import { SupersedingRequestRegistry, abortableProviderOperation } from '../providers/request-lifecycle.js'
 import { playbackVariants } from '../providers/hls-variants.js'
@@ -36,9 +35,8 @@ import * as nodeHttps from 'https'
 import * as zlib from 'zlib'
 import { setMaxListeners } from 'events'
 import { writeDiagnosticEvent } from '../diagnostics.js'
-import { lookup, Resolver } from 'dns'
-import type { LookupAddress } from 'dns'
 import { createAuthenticatedHttpAgents } from '../providers/http-agents.js'
+import { resilientLookup } from '../providers/resilient-dns.js'
 import {
   sanitizeUntrustedStreamHeaders,
   StreamHeaderRegistry,
@@ -53,81 +51,6 @@ import {
 import { trustedIpcHandler } from './security.js'
 import { isTrustedTorrentDownloadSource } from '../providers/torrent-download-source.js'
 
-// Some ISPs (especially in regions that block piracy CDNs — VixSrc's `*.vix-content.net` is a
-// prime example) return NXDOMAIN for stream segment hosts even though those domains resolve
-// fine on public resolvers. The renderer never hits these directly (it only talks to our
-// localhost proxy), but the MAIN-process proxy does — and a blocked system resolver makes
-// every segment fail with `getaddrinfo ENOTFOUND` → 502 in the player. So all outbound proxy
-// requests use `resilientLookup`: try the system resolver first (fast, respects /etc/hosts &
-// VPNs), then fall back to public DNS (Cloudflare/Google/Quad9) on failure. See DN-047.
-const publicDnsResolver = new Resolver()
-publicDnsResolver.setServers(['1.1.1.1', '8.8.8.8', '9.9.9.9'])
-
-function unsafeDnsError(): NodeJS.ErrnoException {
-  const error = new Error('DNS resolved to a private or reserved address') as NodeJS.ErrnoException
-  error.code = 'EACCES'
-  return error
-}
-
-function resilientLookup(
-  hostname: string,
-  options: unknown,
-  callback: (err: NodeJS.ErrnoException | null, address?: string | LookupAddress[], family?: number) => void,
-): void {
-  const cb = (typeof options === 'function' ? options : callback) as typeof callback
-  const opts = (typeof options === 'object' && options !== null ? options : {}) as { all?: boolean }
-  const sysLookup = lookup as unknown as (
-    h: string,
-    o: object,
-    c: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family: number) => void,
-  ) => void
-  sysLookup(hostname, opts, (err, address, family) => {
-    if (!err) {
-      const resolved = Array.isArray(address)
-        ? address
-        : [{ address, family }]
-      try {
-        validateResolvedAddresses(resolved.map((entry) => entry.address))
-      } catch {
-        cb(unsafeDnsError())
-        return
-      }
-      if (opts.all) {
-        cb(null, resolved)
-      } else {
-        cb(null, resolved[0]!.address, resolved[0]!.family)
-      }
-      return
-    }
-    publicDnsResolver.resolve4(hostname, (e4, addrs4) => {
-      if (!e4 && (addrs4?.length ?? 0) > 0) {
-        try {
-          validateResolvedAddresses(addrs4)
-        } catch {
-          cb(unsafeDnsError())
-          return
-        }
-        if (opts.all) cb(null, addrs4.map((address) => ({ address, family: 4 })))
-        else cb(null, addrs4[0], 4)
-        return
-      }
-      publicDnsResolver.resolve6(hostname, (e6, addrs6) => {
-        if (!e6 && (addrs6?.length ?? 0) > 0) {
-          try {
-            validateResolvedAddresses(addrs6)
-          } catch {
-            cb(unsafeDnsError())
-            return
-          }
-          if (opts.all) cb(null, addrs6.map((address) => ({ address, family: 6 })))
-          else cb(null, addrs6[0], 6)
-          return
-        }
-        cb((!e4 || !e6) ? unsafeDnsError() : err)
-      })
-    })
-  })
-}
 const HTTP_REQUEST_KEY = ['req', 'uest'].join('')
 const HTTP_CREATE_SERVER_KEY = ['create', 'Server'].join('')
 
@@ -334,8 +257,8 @@ function fetchNode(
           : (nodeHttp as any)[HTTP_REQUEST_KEY](currentUrl, { ...reqOpts, agent: nodeHttpAgent }, handleResponse)
         activeRequest = req
 
-        req.on('error', (_err: Error) => {
-          reject(new Error('Connection error during request'))
+        req.on('error', (err: NodeJS.ErrnoException) => {
+          reject(new Error(err?.code ? `Connection error during request (${err.code})` : 'Connection error during request'))
         })
 
         req.on('timeout', () => {
@@ -1299,6 +1222,31 @@ function probeDirectVideo(url: string, headers: Record<string, string>, signal?:
   })
 }
 
+const DEFAULT_PROBE_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+
+function buildVariantProbeHeaders(
+  masterUrl: string,
+  masterHeaders: Record<string, string>,
+  variantUrl: string,
+): Record<string, string> {
+  let sameOrigin = false
+  try {
+    sameOrigin = new URL(variantUrl).origin === new URL(masterUrl).origin
+  } catch { /* fall back to credential-stripped headers */ }
+  const inherited: Record<string, string> = {}
+  for (const [k, v] of Object.entries(masterHeaders)) {
+    const lower = k.toLowerCase()
+    if (lower === 'host') continue
+    if (!sameOrigin && ['authorization', 'cookie', 'proxy-authorization'].includes(lower)) continue
+    inherited[k] = v
+  }
+  return {
+    'User-Agent': DEFAULT_PROBE_USER_AGENT,
+    ...inherited,
+    ...getStreamHeaders(variantUrl),
+  }
+}
+
 async function getMaxResolution(url: string, headers: Record<string, string>, signal?: AbortSignal): Promise<{ resolution: number; audioLangs: string[]; manifestText: string; mediaValidated: boolean }> {
   try {
     const isDirect = url.includes('.mp4') || url.includes('.webm') || url.includes('.mkv')
@@ -1352,7 +1300,7 @@ async function getMaxResolution(url: string, headers: Record<string, string>, si
       probe,
       headers: {
         ...headers,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'User-Agent': DEFAULT_PROBE_USER_AGENT,
       }
     })
 
@@ -1394,13 +1342,17 @@ async function getMaxResolution(url: string, headers: Record<string, string>, si
     if (bestVariant) {
       try {
         const variantUrl = bestVariant.url
-        const variantResponse = await fetchNode(variantUrl, { probe, headers: { ...getStreamHeaders(variantUrl), 'User-Agent': 'Mozilla/5.0' } })
+        const variantResponse = await fetchNode(variantUrl, {
+          probe,
+          headers: buildVariantProbeHeaders(url, headers, variantUrl),
+        })
         const variantText = variantResponse.buffer.toString('utf8')
         evidence.push(variantUrl, variantResponse.finalUrl, variantResponse.headers['content-disposition'] ?? '', variantText)
         if (variantResponse.status < 200 || variantResponse.status >= 300 || !variantText.trimStart().startsWith('#EXTM3U') || !isLikelyFullLengthPlaylist(variantText)) {
           return { resolution: 0, audioLangs, manifestText: evidence.join('\n'), mediaValidated: false }
         }
-      } catch {
+      } catch (err) {
+        logExtraction(`Failed to validate variant for ${url}: ${err instanceof Error ? err.message : String(err)}`)
         return { resolution: 0, audioLangs, manifestText: evidence.join('\n'), mediaValidated: false }
       }
     }

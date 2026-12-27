@@ -2,8 +2,8 @@ import { app, BrowserWindow, session } from 'electron'
 import { isExtractorRequestAllowed } from './egress-policy.js'
 import { promises as fsPromises } from 'fs'
 import { join } from 'path'
-import { lookup } from 'dns'
 import { reclaimOversizedLog, rotateLogIfNeeded } from '../diagnostics.js'
+import { resilientLookup } from '../providers/resilient-dns.js'
 import { ExtractionSlotLimiter } from './slot-limiter.js'
 import { teardownExtractionResources } from './resource-lifecycle.js'
 import { startFilteringProxy } from './filtering-proxy.js'
@@ -150,7 +150,7 @@ function shouldBlock(url: string): boolean {
     } else {
       // Assume resolvable until DNS lookup completes; update cache asynchronously.
       cacheHostResolution(host, true, now + HOST_RESOLUTION_TTL_MS)
-      lookup(host, (err) => {
+      resilientLookup(host, {}, (err) => {
         cacheHostResolution(host, !err, Date.now() + HOST_RESOLUTION_TTL_MS)
       })
     }

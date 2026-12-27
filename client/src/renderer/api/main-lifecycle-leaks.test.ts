@@ -33,14 +33,14 @@ describe('main-process resource and memory leak guards', () => {
       BrowserWindow: { getAllWindows: () => [] },
       dialog: { showSaveDialog },
       ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) },
-      app: { getPath: () => 'diag-fixture', getVersion: () => '2.2.0', isPackaged: false },
+      app: { getPath: () => 'diag-fixture', getVersion: () => '2.2.1', isPackaged: false },
     }))
     vi.doMock('../../main/diagnostics.js', () => ({
       buildDiagnosticReport: () => ({
         format: 'kokomovie-diagnostics',
         schemaVersion: 1,
         generatedAt: '2026-12-05T00:00:00.000Z',
-        application: { version: '2.2.0', platform: 'win32', arch: 'x64', packaged: false },
+        application: { version: '2.2.1', platform: 'win32', arch: 'x64', packaged: false },
         storage: { watchlistItems: 0, savedPositions: 0, downloadStates: {} },
         events: [],
         privacy: { excludes: [] },
@@ -86,7 +86,7 @@ describe('main-process resource and memory leak guards', () => {
       format: 'kokomovie-library',
       schemaVersion: 1,
       exportedAt: '2026-12-05T00:00:00.000Z',
-      appVersion: '2.2.0',
+      appVersion: '2.2.1',
       library: {
         watchlist: [],
         positions: [],
@@ -101,7 +101,7 @@ describe('main-process resource and memory leak guards', () => {
     })
 
     vi.doMock('electron', () => ({
-      app: { getPath: () => 'import-fixture', getVersion: () => '2.2.0' },
+      app: { getPath: () => 'import-fixture', getVersion: () => '2.2.1' },
       BrowserWindow: { getAllWindows: () => [] },
       dialog: {
         showOpenDialog: vi.fn().mockResolvedValue({ canceled: false, filePaths: ['C:\\fake\\lib.kokomovie-library.json'] }),
@@ -303,8 +303,13 @@ describe('main-process resource and memory leak guards', () => {
     let upstreamSocket!: PassThrough & { setTimeout?: ReturnType<typeof vi.fn>; destroyed: boolean }
 
     vi.doUnmock('../../main/stream-extractor/filtering-proxy.js')
-    vi.doMock('node:dns/promises', () => ({
-      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    vi.doMock('dns', () => ({
+      lookup: (_host: string, _opts: unknown, cb: Function) => cb(null, [{ address: '93.184.216.34', family: 4 }]),
+      Resolver: class {
+        setServers = vi.fn()
+        resolve4 = (_host: string, cb: Function) => cb(null, [])
+        resolve6 = (_host: string, cb: Function) => cb(null, [])
+      },
     }))
     vi.doMock('node:net', () => {
       const fakeConnect = vi.fn(() => {
@@ -342,7 +347,7 @@ describe('main-process resource and memory leak guards', () => {
       expect(upstreamSocket.destroyed).toBe(true)
     } finally {
       client.destroy()
-      vi.doUnmock('node:dns/promises')
+      vi.doUnmock('dns')
       vi.doUnmock('node:net')
     }
   })

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { digestFile, mergeMacUpdateInfo, releaseNotes, verifyUpdateFiles, type UpdateMetadata } from '../../../../scripts/prepare-release.mjs'
 import { verifyReleaseVersion } from '../../../../scripts/verify-release-version.mjs'
 
-const version = '2.2.0'
+const version = '2.2.1'
 const metadata = (arch: string): UpdateMetadata => ({ version, files: ['zip', 'dmg'].map(ext => ({ url: `KokoMovie-${version}-mac-${arch}.${ext}`, sha512: `fixture-${arch}-${ext}` })) })
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })

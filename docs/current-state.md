@@ -1,9 +1,17 @@
 # KokoMovie Current State
 
-**Current review** 2026-11-26
-**Source and build version** `2.2.0` across the root and client manifests, lockfile, desktop app and Vite development bridge (`scripts/verify-release-version.mjs`).
+**Current review** 2026-12-27
+**Source and build version** `2.2.1` across the root and client manifests, lockfile, desktop app and Vite development bridge (`scripts/verify-release-version.mjs`).
 **Platforms:** Windows x64; Linux x64/amd64 and ARM64; macOS Intel x64 and Apple Silicon ARM64 (macOS 12+).
-**Installer publication** Pre-2.0.0 GitHub Releases (`v1.0.4-beta`–`v1.5.5`) were removed from GitHub Releases while preserving git tags; [v2.1.0](https://github.com/Noobiez16/KokoMovie/releases/tag/v2.1.0) (Latest) and [v2.0.0](https://github.com/Noobiez16/KokoMovie/releases/tag/v2.0.0) remain published, and see the [tag-triggered release workflow](https://github.com/Noobiez16/KokoMovie/actions/workflows/electron-release.yml). `2.2.0` merges the `v2.1.0` macOS/Likes/4K recovery baseline with `v2.2.0` intro/UI/audit polish, ready for release tagging.
+**Installer publication** Pre-2.0.0 GitHub Releases (`v1.0.4-beta`–`v1.5.5`) were removed from GitHub Releases while preserving git tags; [v2.2.0](https://github.com/Noobiez16/KokoMovie/releases/tag/v2.2.0) (Latest), [v2.1.0](https://github.com/Noobiez16/KokoMovie/releases/tag/v2.1.0), and [v2.0.0](https://github.com/Noobiez16/KokoMovie/releases/tag/v2.0.0) remain published. `2.2.1` is prepared locally for user review prior to committing, tagging, and publishing via the [tag-triggered release workflow](https://github.com/Noobiez16/KokoMovie/actions/workflows/electron-release.yml).
+
+## v2.2.1 Playback DNS resilience and cast framing
+
+- **Shared resilient DNS (`client/src/main/providers/resilient-dns.ts`):** `resilientLookup` and `resolvePublicAddresses` try system DNS first (honoring `/etc/hosts` and VPNs) and fall back to public DNS (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, `timeout: 2000, tries: 1`) on non-policy failures while always rejecting private/reserved addresses with `EACCES` (never falling back when system DNS returned a private IP, and preserving the original error on empty public answers).
+- **HTTP agents & extractor egress:** Attached `resilientLookup` directly to the keep-alive `http.Agent`/`https.Agent` instances in `client/src/main/providers/http-agents.ts` (fixing Node.js ignoring per-request `opts.lookup` when an Agent defines its own `lookup`, which broke VixSrc `*.vix-content.net` segments and downloads on ISP-filtered networks with `ENOTFOUND` → `502`). Wired `stream-extractor/egress-policy.ts`, `stream-extractor/filtering-proxy.ts`, and `stream-extractor/index.ts` (`shouldBlock`) onto the same helper.
+- **Variant probes & diagnostics:** `buildVariantProbeHeaders` (`client/src/main/ipc/providers.ts`) preserves non-credential headers (`Referer`, `Origin`, Chrome `User-Agent`) on child HLS variant probes while stripping `Authorization`, `Cookie`, and `Proxy-Authorization` across origins relative to the original master URL `url`. `fetchNode` and variant validation failures log safe error codes/reasons.
+- **Cast avatar framing:** `.km-cast-avatar img` (`client/src/renderer/styles/content-detail.css`) now uses `object-position: 50% 35%` and `ContentDetail.tsx` omits `object-top`, preventing chin/mouth cropping on tight `2:3` TMDB portraits inside the `88×88` circular frame.
+- **Verification:** See [Testing baseline](testing.md#v221-playback-dns-resilience-and-cast-framing) for full `v2.2.1` verification results.
 
 ## v2.2.0 Navigation and playback
 
@@ -358,7 +366,7 @@ Both fixes are covered by `client/src/renderer/lib/local-data-hygiene.test.ts` a
 
 - Windows and Linux ARM64 clean install and upgrade have not been exercised on real hardware; only Linux x64 was packaged and launched locally.
 - A genuine 1.4.1 → 1.5.1 updater upgrade has not been run. Only the inverse (downgrade refusal) is verified.
-- Note: `webSecurity: true` is now enabled in extraction windows (`client/src/main/stream-extractor/index.ts`), `script-src 'self'` is enforced in `PRODUCTION_RENDERER_CSP`, Zod v4 (`^4.6.7`) contracts are active across main IPC/stream/download/library schemas, and `v2.2.0` runtime/audit checks pass `228` GPL-3.0-or-later compatible production packages, `3` LGPL-verified vendored FFmpeg targets (`npm run check:licenses`), and `npm run audit:production` (exit `0` with `react-router-dom@7.18.7`, `cross-spawn@7.1.2`, `ws@7.5.14`/`8.23.1`, `ip-address@10.7.7`, and `ip: npm:@webpod/ip@0.6.1`).
+- Note: `webSecurity: true` is now enabled in extraction windows (`client/src/main/stream-extractor/index.ts`), `script-src 'self'` is enforced in `PRODUCTION_RENDERER_CSP`, Zod v4 (`^4.6.7`) contracts are active across main IPC/stream/download/library schemas, and `v2.2.1` retains `resilientLookup` private/reserved IP rejection (`EACCES`) across HTTP agents, downloads, and extractor egress while keeping `rejectUnauthorized: true`.
 - Windows/Linux installers remain unsigned; native macOS DMG/ZIP builds are ad-hoc signed with compiled LGPL FFmpeg 8.1.2 (v2.1.0 CI workflow).
 - The production CSP enforces `script-src 'self'`, while retaining `style-src 'unsafe-inline'`, `frame-src https:`, and `media-src http:`.
 - Phases 5–10 are merged into `main` and tagged `v1.5.1` locally. The tag and merge have not been pushed, so no release is published and CI has not yet run the packaging gates against them.

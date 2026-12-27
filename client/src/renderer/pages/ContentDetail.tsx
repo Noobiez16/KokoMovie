@@ -69,7 +69,7 @@ function CastCard({ member }: { member: CastMember }) {
             src={photo}
             alt={member.name}
             loading="lazy"
-            className="w-full h-full rounded-full object-cover object-top"
+            className="w-full h-full rounded-full object-cover"
             onError={() => setFailed(true)}
           />
         ) : (
